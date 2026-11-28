@@ -38,6 +38,7 @@ fun BrowserMenuSheet(
     onStartFindInPage: () -> Unit,
     onToggleDesktopMode: () -> Unit,
     onSharePage: (() -> Unit)? = null,
+    onCopyLink: (() -> Unit)? = null,
     onShowQrCode: (() -> Unit)? = null,
     onPrintPage: (() -> Unit)? = null,
     onSaveOfflinePage: (() -> Unit)? = null,
@@ -281,6 +282,18 @@ fun BrowserMenuSheet(
                         onStartFindInPage()
                     }
                 )
+
+                if (onCopyLink != null) {
+                    MenuItemRow(
+                        icon = Icons.Outlined.ContentCopy,
+                        title = "Copy Link",
+                        onClick = {
+                            onDismiss()
+                            onCopyLink()
+                        },
+                        modifier = Modifier.testTag("menu_copy_link")
+                    )
+                }
 
                 if (onSharePage != null) {
                     MenuItemRow(

@@ -2,8 +2,10 @@ package com.example.ui.components
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.*
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -58,7 +60,7 @@ import com.example.data.model.HistoryItem
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun AddressBar(
     activeTab: ActiveTabState?,
@@ -84,10 +86,12 @@ fun AddressBar(
     stripTrackingParams: Boolean = true,
     localBookmarks: List<Bookmark> = emptyList(),
     localHistory: List<HistoryItem> = emptyList(),
+    onShowQrCode: ((String, String) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     var isEditing by remember { mutableStateOf(false) }
+    var showAddressActions by remember { mutableStateOf(false) }
     var inputText by remember(activeTab?.url) { mutableStateOf(TextFieldValue(activeTab?.url ?: "")) }
     var suggestions by remember { mutableStateOf<List<String>>(emptyList()) }
     var isLoadingSuggestions by remember { mutableStateOf(false) }
@@ -276,6 +280,22 @@ fun AddressBar(
                                         }
                                     )
                                 }
+                            } else {
+                                Modifier
+                            }
+                        )
+                        .then(
+                            if (!isEditing) {
+                                Modifier.combinedClickable(
+                                    interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                                    indication = null,
+                                    onClick = {
+                                        isEditing = true
+                                        onEditingChanged?.invoke(true)
+                                        focusRequester.requestFocus()
+                                    },
+                                    onLongClick = { showAddressActions = true }
+                                )
                             } else {
                                 Modifier
                             }
@@ -505,6 +525,18 @@ fun AddressBar(
                 }
             }
 
+            // Selection actions for the URL being edited: guaranteed Copy / Cut / Paste,
+            // independent of the system floating toolbar (which Compose only shows on long-press).
+            if (isEditing) {
+                AddressSelectionActions(
+                    text = inputText.text,
+                    selection = inputText.selection,
+                    onApply = { inputText = it },
+                    isPrivateMode = isPrivateMode,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                )
+            }
+
             // Smooth Linear Progress Bar on Address Bar
             val hasValidUrl = !activeTab?.url.isNullOrBlank() && activeTab?.url != "about:blank"
             val isPageLoading = hasValidUrl && activeTab?.isLoading == true && (activeTab.progress in 1..99)
@@ -564,7 +596,7 @@ fun AddressBar(
             val statusBarTopDp = with(density) { WindowInsets.statusBars.getTop(density).toDp() }
             val navBarBottomDp = with(density) { WindowInsets.navigationBars.getBottom(density).toDp() }
             val bottomInsetDp = maxOf(imeBottomDp, navBarBottomDp)
-            val availableDropdownHeight = (screenHeightDp - bottomInsetDp - statusBarTopDp - 72.dp)
+            val availableDropdownHeight = (screenHeightDp - bottomInsetDp - statusBarTopDp - 110.dp)
                 .coerceIn(120.dp, 360.dp)
 
             AnimatedVisibility(
@@ -797,6 +829,32 @@ fun AddressBar(
                 }
             }
         }
+    }
+
+    if (showAddressActions) {
+        AddressActionsSheet(
+            url = activeTab?.url ?: "",
+            title = activeTab?.title,
+            isPrivateMode = isPrivateMode,
+            onCopyLink = { link ->
+                copyToClipboard(
+                    context = context,
+                    text = com.example.privacy.UrlSanitizer.sanitize(link, stripTrackingParams),
+                    isPrivateMode = isPrivateMode
+                )
+            },
+            onPasteAndGo = { text -> submitNavigation(text) },
+            onShareLink = { link ->
+                val cleanUrl = com.example.privacy.UrlSanitizer.sanitize(link, stripTrackingParams)
+                val shareIntent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                    type = "text/plain"
+                    putExtra(android.content.Intent.EXTRA_TEXT, cleanUrl)
+                }
+                context.startActivity(android.content.Intent.createChooser(shareIntent, "Share link"))
+            },
+            onShowQrCode = onShowQrCode,
+            onDismiss = { showAddressActions = false }
+        )
     }
 }
 

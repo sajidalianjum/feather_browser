@@ -4,9 +4,11 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.*
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
@@ -75,6 +77,7 @@ import kotlinx.coroutines.delay
  * Light Mode separation and elevation over bright web pages.
  */
 @Composable
+@OptIn(ExperimentalFoundationApi::class)
 fun UnifiedBottomCommandBar(
     activeTab: ActiveTabState?,
     currentProfile: BrowserProfile?,
@@ -102,10 +105,12 @@ fun UnifiedBottomCommandBar(
     onSwipeTab: ((Boolean) -> Unit)? = null,
     stripTrackingParams: Boolean = true,
     localBookmarks: List<Bookmark> = emptyList(),
-    localHistory: List<HistoryItem> = emptyList()
+    localHistory: List<HistoryItem> = emptyList(),
+    onShowQrCode: ((String, String) -> Unit)? = null
 ) {
     val context = LocalContext.current
     var isEditing by remember { mutableStateOf(false) }
+    var showAddressActions by remember { mutableStateOf(false) }
     var inputText by remember(activeTab?.url) { mutableStateOf(TextFieldValue(activeTab?.url ?: "")) }
     var suggestions by remember { mutableStateOf<List<String>>(emptyList()) }
     var isLoadingSuggestions by remember { mutableStateOf(false) }
@@ -224,7 +229,8 @@ fun UnifiedBottomCommandBar(
     }
 
     // Calculate maximum available height for suggestions so it never collides with status bar or dock
-    val suggestionsMaxHeight = (screenHeightDp - effectiveBottomInset - statusBarTopDp - 76.dp)
+    // (118.dp reserves room for the pill plus the selection action strip shown while editing)
+    val suggestionsMaxHeight = (screenHeightDp - effectiveBottomInset - statusBarTopDp - 118.dp)
         .coerceIn(160.dp, 440.dp)
 
     Surface(
@@ -654,6 +660,18 @@ fun UnifiedBottomCommandBar(
             }
         }
 
+        // Selection actions for the URL being edited: guaranteed Copy / Cut / Paste,
+        // independent of the system floating toolbar (which Compose only shows on long-press).
+        if (isEditing) {
+            AddressSelectionActions(
+                text = inputText.text,
+                selection = inputText.selection,
+                onApply = { inputText = it },
+                isPrivateMode = isPrivateMode,
+                modifier = Modifier.padding(bottom = 8.dp)
+            )
+        }
+
         // Floating Unified Dock Pill
         Surface(
             shape = RoundedCornerShape(24.dp),
@@ -911,12 +929,22 @@ fun UnifiedBottomCommandBar(
                                         Modifier
                                     }
                                 )
-                                .clickable {
-                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    isEditing = true
-                                    onEditingChanged?.invoke(true)
-                                    inputText = if (activeTab?.url == "about:blank") TextFieldValue("") else TextFieldValue(activeTab?.url ?: "", TextRange(0, activeTab?.url?.length ?: 0))
-                                }
+                                .combinedClickable(
+                                    onClick = {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        isEditing = true
+                                        onEditingChanged?.invoke(true)
+                                        inputText = if (activeTab?.url == "about:blank") {
+                                            TextFieldValue("")
+                                        } else {
+                                            TextFieldValue(activeTab?.url ?: "", TextRange(0, activeTab?.url?.length ?: 0))
+                                        }
+                                    },
+                                    onLongClick = {
+                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        showAddressActions = true
+                                    }
+                                )
                                 .testTag("bottom_address_pill")
                         ) {
                             Row(
@@ -1085,6 +1113,32 @@ fun UnifiedBottomCommandBar(
                 }
             }
         }
+    }
+
+    if (showAddressActions) {
+        AddressActionsSheet(
+            url = activeTab?.url ?: "",
+            title = activeTab?.title,
+            isPrivateMode = isPrivateMode,
+            onCopyLink = { link ->
+                copyToClipboard(
+                    context = context,
+                    text = com.example.privacy.UrlSanitizer.sanitize(link, stripTrackingParams),
+                    isPrivateMode = isPrivateMode
+                )
+            },
+            onPasteAndGo = { text -> submitNavigation(text) },
+            onShareLink = { link ->
+                val cleanUrl = com.example.privacy.UrlSanitizer.sanitize(link, stripTrackingParams)
+                val shareIntent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                    type = "text/plain"
+                    putExtra(android.content.Intent.EXTRA_TEXT, cleanUrl)
+                }
+                context.startActivity(android.content.Intent.createChooser(shareIntent, "Share link"))
+            },
+            onShowQrCode = onShowQrCode,
+            onDismiss = { showAddressActions = false }
+        )
     }
 }
 }

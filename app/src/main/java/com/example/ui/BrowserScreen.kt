@@ -281,6 +281,10 @@ fun BrowserScreen(
                                             isBottomPosition = false,
                                             onOpenReaderMode = { viewModel.openReaderMode() },
                                             onEditingChanged = { isAddressBarEditing = it },
+                                            onShowQrCode = { url, title ->
+                                                val cleanUrl = com.example.privacy.UrlSanitizer.sanitize(url, stripTrackingParams)
+                                                if (cleanUrl.isNotBlank()) qrCodePayload = cleanUrl to title
+                                            },
                                             onNavigate = {
                                                 focusManager.clearFocus(force = true)
                                                 viewModel.navigateTo(it)
@@ -386,6 +390,10 @@ fun BrowserScreen(
                                 onStop = { viewModel.stopLoading() },
                                 onToggleBookmark = { viewModel.toggleBookmarkCurrentUrl() },
                                 onEditingChanged = { isAddressBarEditing = it },
+                                onShowQrCode = { url, title ->
+                                    val cleanUrl = com.example.privacy.UrlSanitizer.sanitize(url, stripTrackingParams)
+                                    if (cleanUrl.isNotBlank()) qrCodePayload = cleanUrl to title
+                                },
                                 onOpenReaderMode = { viewModel.openReaderMode() },
                                 onSwipeTab = { next -> viewModel.switchAdjacentTab(next) },
                                 stripTrackingParams = stripTrackingParams,
@@ -868,6 +876,16 @@ fun BrowserScreen(
             onStartFindInPage = { viewModel.startFindInPage() },
             onToggleDesktopMode = { viewModel.toggleDesktopMode() },
             onSharePage = { viewModel.shareCurrentPage() },
+            onCopyLink = {
+                val cleanUrl = com.example.privacy.UrlSanitizer.sanitize(currentUrl, stripTrackingParams)
+                if (cleanUrl.isNotBlank()) {
+                    copyToClipboard(
+                        context = context,
+                        text = cleanUrl,
+                        isPrivateMode = isPrivateMode
+                    )
+                }
+            },
             onShowQrCode = {
                 val cleanUrl = com.example.privacy.UrlSanitizer.sanitize(currentUrl, stripTrackingParams)
                 if (cleanUrl.isNotBlank()) {
