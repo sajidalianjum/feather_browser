@@ -410,10 +410,26 @@ fun BrowserScreen(
                 else -> 0.dp
             }
 
+            // The soft keyboard is part of the visible area, not an overlay we can ignore: the
+            // activity is edge-to-edge (enableEdgeToEdge in MainActivity), which makes
+            // android:windowSoftInputMode="adjustResize" inert, so nothing resizes the WebView
+            // unless we do it here. Without this, pages whose composer/input sits at the bottom
+            // (chats, forms) stay hidden behind the IME.
+            //
+            // While the address bar itself is being edited the dock already lifts above the
+            // keyboard (see UnifiedBottomCommandBar) and the page must not reflow underneath it,
+            // so the IME inset only applies when the keyboard belongs to in-page content.
+            val imeBottomDp = with(density) { WindowInsets.ime.getBottom(density).toDp() }
+            val imeContentPadding = if (isAddressBarEditing) 0.dp else imeBottomDp
+            // maxOf (not sum): the IME covers the navigation bar, so the two insets overlap.
+            // It also keeps API 29 and below safe, where WindowInsets.ime falls back to the
+            // system-window bottom inset (the nav bar height while the keyboard is closed).
+            val contentBottomPadding = maxOf(effectiveBottomPadding, imeContentPadding)
+
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(top = effectiveTopPadding, bottom = effectiveBottomPadding)
+                    .padding(top = effectiveTopPadding, bottom = contentBottomPadding)
                     .background(MaterialTheme.colorScheme.background)
             ) {
                 // Retain all open tabs in memory with View.GONE when inactive so page state,

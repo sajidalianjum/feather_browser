@@ -31,6 +31,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - **Audible tab indicator**: the tab manager marks the tab that is currently playing media, so background audio can be traced at a glance.
 
 ### Fixed
+- **⌨️ Web Pages Now Resize Above the Software Keyboard**:
+  - Root cause: the activity is edge-to-edge (`enableEdgeToEdge`), which makes `android:windowSoftInputMode="adjustResize"` inert, and the WebView container was padded only by the status bar, navigation bar and toolbar — `WindowInsets.ime` was never applied to the page area, so page content (chat composers, form fields, bottom-pinned bars) stayed behind the keyboard.
+  - The page area now ends at the top of the IME while the keyboard belongs to in-page content, so the WebView is genuinely resized and Chromium reflows the page. Editing the address bar still lifts the command dock without resizing the page.
 - **🔑 Release Signing Is Now Stable and Fail-Fast**:
   - Release builds now load their signing credentials from environment variables (CI) or a git-ignored `keystore.properties` file (local builds), and fail with a clear error instead of silently producing an unsigned or debug-signed APK.
   - The GitHub Actions workflow no longer generates a fresh keystore when the signing secrets are missing; it stops before building. It also verifies the published APK's certificate SHA-256 against the configured keystore.
