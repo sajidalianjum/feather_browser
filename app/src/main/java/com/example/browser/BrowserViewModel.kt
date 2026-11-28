@@ -200,12 +200,15 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             val tabId = UUID.randomUUID().toString()
             val targetProfileId = if (isPrivate) "private_session" else _currentProfileId.value
+            val siblings = if (isPrivate) privateTabs.value else _normalTabs.value
+            val anchorId = _activeTabId.value.takeIf { id -> siblings.any { it.id == id } }.orEmpty()
             val newTab = BrowserTab(
                 id = tabId,
                 profileId = targetProfileId,
                 url = secureUrl,
                 title = secureUrl,
-                isPrivate = isPrivate
+                isPrivate = isPrivate,
+                sortOrder = allocateSortOrderAfter(siblings, anchorId)
             )
             repository.saveTab(newTab)
             if (httpsMode.value == HttpsMode.PREFER_HTTPS &&
@@ -793,19 +796,55 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         autoDismiss: Boolean = true
     ) {
         viewModelScope.launch {
+            val siblings = if (isPrivate) privateTabs.value else _normalTabs.value
+            val anchorId = _activeTabId.value.takeIf { id -> siblings.any { it.id == id } }.orEmpty()
             val tabId = UUID.randomUUID().toString()
             val newTab = BrowserTab(
                 id = tabId,
                 profileId = profileId,
                 url = url,
                 title = if (url.isBlank()) "New Tab" else url,
-                isPrivate = isPrivate
+                isPrivate = isPrivate,
+                sortOrder = allocateSortOrderAfter(siblings, anchorId)
             )
             repository.saveTab(newTab)
             // Activate from the inserted value rather than waiting for Room's Flow
             // emission; this keeps the new-tab action visually immediate.
             activateTab(newTab, autoDismiss)
         }
+    }
+
+    /**
+     * Picks the compact-tab-strip position for a tab opened from [anchorTabId]: directly
+     * after that tab, so a page opened from a link appears next to its source. Falls back
+     * to the end of the list when there is no usable anchor. If the integer gap between
+     * the anchor and its neighbour is exhausted, the session's tabs are renumbered first.
+     */
+    private suspend fun allocateSortOrderAfter(
+        siblings: List<BrowserTab>,
+        anchorTabId: String
+    ): Long {
+        var ordered = siblings.sortedBy { it.sortOrder }
+        var index = ordered.indexOfFirst { it.id == anchorTabId }
+        if (index < 0) {
+            return (ordered.maxOfOrNull { it.sortOrder } ?: 0L) + BrowserRepository.TAB_ORDER_STEP
+        }
+        val current = ordered[index]
+        val next = ordered.getOrNull(index + 1)
+        if (next == null) return current.sortOrder + BrowserRepository.TAB_ORDER_STEP
+        if (next.sortOrder - current.sortOrder > 1L) {
+            return current.sortOrder + (next.sortOrder - current.sortOrder) / 2
+        }
+
+        ordered = repository.renumberTabPositions(ordered)
+        index = ordered.indexOfFirst { it.id == anchorTabId }
+        if (index < 0) {
+            return (ordered.maxOfOrNull { it.sortOrder } ?: 0L) + BrowserRepository.TAB_ORDER_STEP
+        }
+        val renumberedCurrent = ordered[index]
+        val renumberedNext = ordered.getOrNull(index + 1)
+            ?: return renumberedCurrent.sortOrder + BrowserRepository.TAB_ORDER_STEP
+        return renumberedCurrent.sortOrder + (renumberedNext.sortOrder - renumberedCurrent.sortOrder) / 2
     }
 
     fun selectTab(tabId: String, autoDismiss: Boolean = true) {
@@ -846,10 +885,13 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         _recentlyClosedTabs.update { list -> list.filterNot { it.id == candidate.id } }
 
         viewModelScope.launch {
+            val restoredSortOrder = candidate.sortOrder.takeIf { it != 0L }
+                ?: allocateSortOrderAfter(_normalTabs.value, _activeTabId.value)
             val restoredTab = candidate.copy(
                 id = UUID.randomUUID().toString(),
                 lastAccessedAt = System.currentTimeMillis(),
-                isPrivate = false
+                isPrivate = false,
+                sortOrder = restoredSortOrder
             )
             repository.saveTab(restoredTab)
             activateTab(restoredTab, autoDismiss = false)
@@ -995,7 +1037,9 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                             profileId = if (_isPrivateMode.value) "private_session" else _currentProfileId.value,
                             url = secureUrl,
                             title = secureUrl,
-                            isPrivate = _isPrivateMode.value
+                            isPrivate = _isPrivateMode.value,
+                            sortOrder = (currentTabs.value.maxOfOrNull { it.sortOrder } ?: 0L) +
+                                BrowserRepository.TAB_ORDER_STEP
                         )
                     )
                 }

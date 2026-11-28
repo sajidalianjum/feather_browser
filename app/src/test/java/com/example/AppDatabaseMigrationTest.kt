@@ -42,13 +42,13 @@ class AppDatabaseMigrationTest {
     }
 
     @Test
-    fun migration4To6_preservesProfilesAndAddsPrivacyAndIsolationDefaults() = runBlocking {
+    fun migration4To7_preservesProfilesAndAddsPrivacyIsolationAndTabOrderDefaults() = runBlocking {
         database = Room.databaseBuilder(
             context,
             AppDatabase::class.java,
             "feather_migration_test.db"
         )
-            .addMigrations(AppDatabase.MIGRATION_4_5, AppDatabase.MIGRATION_5_6)
+            .addMigrations(AppDatabase.MIGRATION_4_5, AppDatabase.MIGRATION_5_6, AppDatabase.MIGRATION_6_7)
             .allowMainThreadQueries()
             .build()
 
@@ -66,6 +66,12 @@ class AppDatabaseMigrationTest {
         assertTrue("New WebRTC leak shield default must be enabled", profile.webRtcProtectionEnabled)
         assertEquals("", profile.proxyUrl)
         assertEquals(false, profile.requireDeviceAuth)
+
+        // Tabs from older versions have no tab-strip position; they are backfilled from
+        // lastAccessedAt so the order they already had survives the upgrade.
+        val legacyTab = database!!.tabDao().getTabById("legacy_tab")
+        assertNotNull("Existing tab must survive the migration", legacyTab)
+        assertEquals(-5_000L, legacyTab!!.sortOrder)
     }
 
     private fun createVersion4Database(file: File) {
@@ -120,6 +126,11 @@ class AppDatabaseMigrationTest {
                     "(`id`, `displayName`, `iconName`, `colorHex`, `createdAt`, `isPrivate`, " +
                     "`fingerprintPreset`, `customUserAgent`) " +
                     "VALUES ('default_personal', 'Personal', 'person', '#3B82F6', 1234, 0, 'DEFAULT', '')"
+            )
+            db.execSQL(
+                "INSERT INTO `browser_tabs` " +
+                    "(`id`, `profileId`, `url`, `title`, `faviconUrl`, `lastAccessedAt`, `isPrivate`, `isDesktopMode`) " +
+                    "VALUES ('legacy_tab', 'default_personal', 'https://example.com', 'Example', NULL, 5000, 0, 0)"
             )
             db.version = 4
         } finally {

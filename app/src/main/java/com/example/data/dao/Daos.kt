@@ -27,10 +27,12 @@ interface TabDao {
     @Query("SELECT * FROM browser_tabs WHERE id = :tabId LIMIT 1")
     suspend fun getTabById(tabId: String): BrowserTab?
 
-    @Query("SELECT * FROM browser_tabs WHERE profileId = :profileId AND isPrivate = 0 ORDER BY lastAccessedAt DESC")
+    // sortOrder keeps the compact tab strip stable; lastAccessedAt only breaks ties
+    // between rows that were inserted at the same position.
+    @Query("SELECT * FROM browser_tabs WHERE profileId = :profileId AND isPrivate = 0 ORDER BY sortOrder ASC, lastAccessedAt ASC")
     fun getTabsForProfile(profileId: String): Flow<List<BrowserTab>>
 
-    @Query("SELECT * FROM browser_tabs WHERE isPrivate = 1 ORDER BY lastAccessedAt DESC")
+    @Query("SELECT * FROM browser_tabs WHERE isPrivate = 1 ORDER BY sortOrder ASC, lastAccessedAt ASC")
     fun getPrivateTabs(): Flow<List<BrowserTab>>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)

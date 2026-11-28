@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **📑 Compact Tab Strip**: favicon-sized tabs now ride directly above the address bar or bottom command dock and scroll horizontally, so switching pages no longer requires opening the full-screen tab manager. The strip hides and returns together with the browser bar while scrolling; the selected chip carries a one-tap close badge, long-pressing any chip opens the manager, and a pinned `+` opens a new tab. Links opened from a page are placed immediately after their source tab, and tab order is preserved across restarts (database migration v7 backfills existing tabs).
 - **🛡️ URL Tracking Sanitizer & Global Privacy Control (GPC)**:
   - Added `UrlSanitizer` to automatically strip 75+ marketing and click-tracking query parameters (`utm_*`, `fbclid`, `gclid`, `msclkid`, `ttclid`, `yclid`, YouTube `si`, Amazon referral tags, etc.) across omnibox navigation, link clicks, new tabs, and shared/copied URLs while preserving signed cloud/OAuth URLs (`X-Amz-Signature`, SAS `sig`, OAuth `code`/`state`).
   - Added Global Privacy Control (`navigator.globalPrivacyControl = true`) and Do Not Track (`navigator.doNotTrack = '1'`) document-start injection alongside expanded ad/analytics blocklist coverage, configurable in Settings and Privacy Shield.

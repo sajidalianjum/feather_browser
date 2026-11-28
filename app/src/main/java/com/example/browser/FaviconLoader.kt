@@ -6,6 +6,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import com.example.privacy.ProfileProxyManager
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.InputStream
@@ -26,6 +27,9 @@ import java.util.concurrent.ConcurrentHashMap
 object FaviconLoader {
     private val memoryCache = ConcurrentHashMap<String, ImageBitmap>()
     private val failedKeys = ConcurrentHashMap.newKeySet<String>()
+    // Multiple tabs of the same site share one network fetch instead of hammering the
+    // origin once per tab when the strip first appears.
+    private val inFlight = ConcurrentHashMap<String, CompletableDeferred<ImageBitmap?>>()
 
     private fun cacheKey(profileId: String, domain: String): String = "${profileId.ifBlank { "default_personal" }}|$domain"
 
@@ -33,11 +37,13 @@ object FaviconLoader {
         val prefix = "${profileId}|"
         memoryCache.keys.removeIf { it.startsWith(prefix) }
         failedKeys.removeIf { it.startsWith(prefix) }
+        inFlight.keys.removeIf { it.startsWith(prefix) }
     }
 
     fun clearAll() {
         memoryCache.clear()
         failedKeys.clear()
+        inFlight.clear()
     }
 
     fun cacheFromWebViewIcon(profileId: String, url: String?, icon: Bitmap?, isPrivate: Boolean = false) {
@@ -62,21 +68,38 @@ object FaviconLoader {
         memoryCache[key]?.let { return it }
         if (failedKeys.contains(key)) return null
 
-        return withContext(Dispatchers.IO) {
-            try {
-                val bitmap = fetchDirectOriginFavicon(domain)
-                val imageBitmap = bitmap?.asImageBitmap()
-                if (imageBitmap != null) {
-                    memoryCache[key] = imageBitmap
-                    imageBitmap
-                } else {
+        val pending = CompletableDeferred<ImageBitmap?>()
+        val existing = inFlight.putIfAbsent(key, pending)
+        if (existing != null) {
+            return try {
+                existing.await()
+            } catch (_: Throwable) {
+                null
+            }
+        }
+
+        var loaded: ImageBitmap? = null
+        try {
+            loaded = withContext(Dispatchers.IO) {
+                try {
+                    val bitmap = fetchDirectOriginFavicon(domain)
+                    val imageBitmap = bitmap?.asImageBitmap()
+                    if (imageBitmap != null) {
+                        memoryCache[key] = imageBitmap
+                        imageBitmap
+                    } else {
+                        failedKeys.add(key)
+                        null
+                    }
+                } catch (_: Throwable) {
                     failedKeys.add(key)
                     null
                 }
-            } catch (_: Throwable) {
-                failedKeys.add(key)
-                null
             }
+            return loaded
+        } finally {
+            inFlight.remove(key, pending)
+            pending.complete(loaded)
         }
     }
 

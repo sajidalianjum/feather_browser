@@ -16,6 +16,10 @@ object FeatherDimensions {
     val BottomBarHeight = 58.dp
     val FloatingDockPadding = 12.dp
 
+    // Compact tab strip that rides above the address bar / bottom command dock.
+    val TabStripHeight = 40.dp
+    val TabChipSize = 32.dp
+
     val RadiusSmall = 12.dp
     val RadiusCard = 18.dp
     val RadiusLargeCard = 22.dp

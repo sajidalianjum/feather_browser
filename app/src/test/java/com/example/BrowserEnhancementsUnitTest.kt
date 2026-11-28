@@ -7,6 +7,7 @@ import com.example.browser.OmniboxBangs
 import com.example.browser.OmniboxMatchKind
 import com.example.browser.OmniboxMatcher
 import com.example.browser.UrlUtils
+import com.example.data.AppDatabase
 import com.example.data.BookmarkExportHelper
 import com.example.data.BrowserPreferences
 import com.example.data.model.Bookmark
@@ -14,6 +15,7 @@ import com.example.data.model.HistoryItem
 import com.example.privacy.FingerprintScriptGenerator
 import com.example.privacy.UrlSanitizer
 import com.example.ui.components.QrCodeGenerator
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -25,6 +27,25 @@ import android.os.Looper
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class BrowserEnhancementsUnitTest {
+
+    /**
+     * Tabs are persisted on Dispatchers.IO, so idling the main looper once is not enough
+     * to observe a write. Idle until the assertion's precondition is true (bounded).
+     */
+    private fun idleUntil(timeoutMs: Long = 3_000, condition: () -> Boolean) {
+        val deadline = System.currentTimeMillis() + timeoutMs
+        while (!condition() && System.currentTimeMillis() < deadline) {
+            shadowOf(Looper.getMainLooper()).idle()
+            Thread.sleep(5)
+        }
+    }
+
+    private fun resetTabs(app: Application) = runBlocking {
+        // The database is a process-wide singleton, so tabs opened by another test in
+        // this class can still be present. Start every tab test from a clean slate.
+        AppDatabase.getDatabase(app).tabDao().deleteNormalTabsForProfile("default_personal")
+        AppDatabase.getDatabase(app).tabDao().deleteAllPrivateTabs()
+    }
 
     @Test
     fun urlSanitizer_stripsTrackingParamsAndPreservesEssentialQueryAndFragment() {
@@ -159,6 +180,7 @@ class BrowserEnhancementsUnitTest {
     @Test
     fun viewModel_sanitizesNavigatedUrlsAndSupportsReopenClosedTab() {
         val app = ApplicationProvider.getApplicationContext<Application>()
+        resetTabs(app)
         val vm = BrowserViewModel(app)
         shadowOf(Looper.getMainLooper()).idle()
 
@@ -168,13 +190,14 @@ class BrowserEnhancementsUnitTest {
 
         val openedTabId = vm.activeTabId.value
         assertTrue(openedTabId.isNotBlank())
+        idleUntil { vm.normalTabs.value.any { it.id == openedTabId } }
 
         vm.closeTab(openedTabId)
-        shadowOf(Looper.getMainLooper()).idle()
+        idleUntil { vm.recentlyClosedTabs.value.any { it.url == "https://example.com/article?id=7" } }
         assertTrue(vm.recentlyClosedTabs.value.any { it.url == "https://example.com/article?id=7" })
 
         vm.reopenLastClosedTab()
-        shadowOf(Looper.getMainLooper()).idle()
+        idleUntil { vm.activeTabState.value?.url == "https://example.com/article?id=7" }
         assertEquals("https://example.com/article?id=7", vm.activeTabState.value?.url)
     }
 
@@ -205,6 +228,7 @@ class BrowserEnhancementsUnitTest {
     @Test
     fun preferencesAndViewModel_persistZoomCookieGuardAndAdjacentTabSwipe() {
         val app = ApplicationProvider.getApplicationContext<Application>()
+        resetTabs(app)
         val prefs = BrowserPreferences(app)
         assertTrue(prefs.isHideCookieBannersEnabled())
         assertEquals(100, prefs.getDefaultTextZoom())
@@ -225,13 +249,14 @@ class BrowserEnhancementsUnitTest {
 
         // Verify adjacent tab switching wraps cleanly across open tabs
         vm.navigateTo("https://first.example.com")
-        shadowOf(Looper.getMainLooper()).idle()
+        idleUntil { vm.normalTabs.value.any { it.url == "https://first.example.com" } }
         val firstTabId = vm.activeTabId.value
 
         vm.createNewTab("https://second.example.com")
-        shadowOf(Looper.getMainLooper()).idle()
+        idleUntil { vm.activeTabId.value != firstTabId }
         val secondTabId = vm.activeTabId.value
         assertNotEquals(firstTabId, secondTabId)
+        idleUntil { vm.normalTabs.value.size >= 2 }
 
         vm.switchAdjacentTab(next = true)
         shadowOf(Looper.getMainLooper()).idle()

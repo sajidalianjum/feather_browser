@@ -4,6 +4,7 @@ import android.app.DownloadManager
 import android.content.ContentUris
 import android.content.Context
 import android.net.Uri
+import androidx.room.withTransaction
 import com.example.data.model.*
 import java.security.SecureRandom
 import kotlinx.coroutines.Dispatchers
@@ -15,6 +16,13 @@ class BrowserRepository(
     private val database: AppDatabase,
     private val context: Context? = null
 ) {
+    companion object {
+        // Distance between neighbouring tab positions. Tabs opened from a page are
+        // inserted at the midpoint, so this only has to be large enough that repeated
+        // insertions in one slot stay comfortably above 1.
+        const val TAB_ORDER_STEP = 65_536L
+    }
+
     private val preferences = context?.let(::BrowserPreferences)
     private val secureRandom = SecureRandom()
 
@@ -242,6 +250,22 @@ class BrowserRepository(
 
     suspend fun deleteTab(tabId: String) = withContext(Dispatchers.IO) {
         database.tabDao().deleteTabById(tabId)
+    }
+
+    /**
+     * Rewrites [tabs] into evenly spaced tab-strip positions while preserving their
+     * current order. Only needed when an insert has exhausted the integer gap between
+     * two adjacent tabs; positions are renumbered in one transaction so observers see
+     * a single emission.
+     */
+    suspend fun renumberTabPositions(tabs: List<BrowserTab>): List<BrowserTab> = withContext(Dispatchers.IO) {
+        val renumbered = tabs.mapIndexed { index, tab ->
+            tab.copy(sortOrder = (index + 1L) * TAB_ORDER_STEP)
+        }
+        database.withTransaction {
+            renumbered.forEach { database.tabDao().insertTab(it) }
+        }
+        renumbered
     }
 
     suspend fun clearPrivateTabs() = withContext(Dispatchers.IO) {

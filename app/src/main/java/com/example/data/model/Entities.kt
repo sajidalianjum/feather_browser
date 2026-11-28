@@ -41,6 +41,11 @@ data class BrowserTab(
     val title: String = "New Tab",
     val faviconUrl: String? = null,
     val lastAccessedAt: Long = System.currentTimeMillis(),
+    // Stable left-to-right position in the compact tab strip. New tabs are inserted
+    // immediately after the tab they were opened from, so this is not simply creation
+    // time. Migration v7 backfills existing rows from lastAccessedAt.
+    @ColumnInfo(defaultValue = "0")
+    val sortOrder: Long = 0L,
     val isPrivate: Boolean = false,
     val isDesktopMode: Boolean = false
 )
