@@ -58,7 +58,7 @@ By participating in this project, you agree to abide by our [Code of Conduct](CO
 ### Prerequisites
 - **Android Studio:** Hedgehog (2023.1.1) or newer / Ladybug
 - **JDK:** OpenJDK 17 or 21
-- **Android SDK:** Platform 34+ (compileSdk 36.1, minSdk 24)
+- **Android SDK:** Platform 34+ (compileSdk 36.1, minSdk 31)
 
 ### Building Locally
 ```bash
