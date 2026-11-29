@@ -83,8 +83,10 @@ android {
   val envVersionName = System.getenv("APP_VERSION_NAME") ?: "1.0.110"
 
   defaultConfig {
-    applicationId = "apps.feather.browser"
-    minSdk = 24
+    applicationId = "com.softlitude.feather"
+    // New phones only: Android 12 (API 31) and up, so packaging can drop legacy
+    // support paths and the release APK stays small.
+    minSdk = 31
     targetSdk = 36
     versionCode = envVersionCode
     versionName = envVersionName
