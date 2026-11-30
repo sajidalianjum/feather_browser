@@ -8,6 +8,7 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import android.os.Environment
+import android.webkit.MimeTypeMap
 import android.webkit.URLUtil
 import android.widget.Toast
 import androidx.lifecycle.AndroidViewModel
@@ -41,6 +42,8 @@ class BrowserViewModel @JvmOverloads constructor(
 ) : AndroidViewModel(application) {
 
     companion object {
+        private const val ANDROID_PACKAGE_MIME = "application/vnd.android.package-archive"
+
         /**
          * The `@JvmOverloads` on the primary constructor keeps a real
          * `BrowserViewModel(Application)` JVM constructor available, which is what
@@ -1788,7 +1791,7 @@ class BrowserViewModel @JvmOverloads constructor(
             }
 
             val intent = Intent(Intent.ACTION_VIEW).apply {
-                setDataAndType(targetUri, item.mimeType.ifBlank { "application/octet-stream" })
+                setDataAndType(targetUri, resolveDownloadMimeType(item.filename, item.mimeType))
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
             }
             context.startActivity(intent)
@@ -1799,12 +1802,12 @@ class BrowserViewModel @JvmOverloads constructor(
 
     // Download handler from WebView
     fun handleDownloadRequest(url: String, userAgent: String, contentDisposition: String, mimetype: String, contentLength: Long) {
-        val filename = URLUtil.guessFileName(url, contentDisposition, mimetype)
+        val filename = resolveDownloadFileName(url, contentDisposition, mimetype)
+        val resolvedMimeType = resolveDownloadMimeType(filename, mimetype)
         if (downloadProvider.value == DownloadProvider.EXTERNAL_APP) {
             try {
                 val intent = Intent(Intent.ACTION_VIEW).apply {
-                    val resolvedType = mimetype.ifBlank { "application/octet-stream" }
-                    setDataAndType(Uri.parse(url), resolvedType)
+                    setDataAndType(Uri.parse(url), resolvedMimeType)
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                     putExtra(android.provider.Browser.EXTRA_APPLICATION_ID, context.packageName)
                     putExtra(android.provider.Browser.EXTRA_HEADERS, Bundle().apply {
@@ -1825,7 +1828,6 @@ class BrowserViewModel @JvmOverloads constructor(
         }
 
         try {
-            val resolvedMimeType = mimetype.ifBlank { "application/octet-stream" }
             val request = DownloadManager.Request(Uri.parse(url)).apply {
                 setMimeType(resolvedMimeType)
                 addRequestHeader("User-Agent", userAgent)
@@ -1865,6 +1867,101 @@ class BrowserViewModel @JvmOverloads constructor(
         } catch (e: Exception) {
             Toast.makeText(context, "Download failed: ${e.message}", Toast.LENGTH_SHORT).show()
         }
+    }
+
+    /**
+     * Resolves the on-disk name for a download.
+     *
+     * [URLUtil.guessFileName] is a legacy helper: when the server sends no
+     * `Content-Disposition` filename and tags the body as
+     * `application/octet-stream` (the default for many APK hosts), it drops the
+     * extension found in the URL and substitutes a literal `.bin`
+     * (`app.apk` -> `app.bin`). Prefer the header hint and the URL path, and only
+     * fall back to the platform guess afterwards.
+     */
+    private fun resolveDownloadFileName(
+        url: String,
+        contentDisposition: String,
+        mimetype: String
+    ): String {
+        parseContentDispositionFileName(contentDisposition)
+            ?.let(::sanitizeFileName)
+            ?.takeIf { it.isNotBlank() }
+            ?.let { return it }
+
+        fileNameFromUrl(url)?.let { return it }
+
+        if (mimetype.equals(ANDROID_PACKAGE_MIME, ignoreCase = true)) {
+            return "download_${System.currentTimeMillis()}.apk"
+        }
+
+        return sanitizeFileName(URLUtil.guessFileName(url, contentDisposition, mimetype))
+            .ifBlank { "download_${System.currentTimeMillis()}.bin" }
+    }
+
+    /**
+     * Looks for a real filename in the path, then in query parameters, so that
+     * links like `/download?file=app.apk` keep their extension instead of
+     * falling through to the `.bin` guess.
+     */
+    private fun fileNameFromUrl(url: String): String? {
+        val uri = runCatching { Uri.parse(url) }.getOrNull() ?: return null
+        val candidates = buildList {
+            uri.lastPathSegment?.let { add(Uri.decode(it).substringAfterLast('/')) }
+            runCatching {
+                uri.queryParameterNames.forEach { name ->
+                    uri.getQueryParameter(name)?.let { add(Uri.decode(it).substringAfterLast('/')) }
+                }
+            }
+        }
+        return candidates.firstOrNull { it.contains('.') && !it.startsWith('.') }
+            ?.let(::sanitizeFileName)
+            ?.takeIf { it.isNotBlank() }
+    }
+
+    private fun parseContentDispositionFileName(contentDisposition: String): String? {
+        if (contentDisposition.isBlank()) return null
+
+        // RFC 6266: filename*=UTF-8''my%20file.apk
+        Regex("filename\\*\\s*=\\s*([^;]+)", RegexOption.IGNORE_CASE)
+            .find(contentDisposition)
+            ?.groupValues?.get(1)
+            ?.let { encoded ->
+                // Drop the optional charset/language prefix (UTF-8'', UTF-8'en').
+                val value = encoded.trim().trim('"').replace(Regex("^[^']*'[^']*'"), "")
+                val decoded = runCatching {
+                    java.net.URLDecoder.decode(value, "UTF-8")
+                }.getOrNull()
+                if (!decoded.isNullOrBlank()) return decoded
+            }
+
+        // RFC 2616: filename="my file.apk"
+        return Regex("filename\\s*=\\s*(\"[^\"]*\"|[^;]+)", RegexOption.IGNORE_CASE)
+            .find(contentDisposition)
+            ?.groupValues?.get(1)
+            ?.trim()
+            ?.trim('"')
+            ?.takeIf { it.isNotBlank() }
+    }
+
+    private fun sanitizeFileName(name: String): String =
+        name.replace(Regex("[\\\\/:*?\"<>|\\u0000-\\u001f]"), "_")
+            .trim()
+            .trimStart('.')
+            .take(120)
+
+    /**
+     * `application/octet-stream` tells the system nothing about an APK, so the
+     * package installer would not be offered when tapping a finished download.
+     */
+    private fun resolveDownloadMimeType(filename: String, mimetype: String): String {
+        val extension = filename.substringAfterLast('.', "").lowercase()
+        if (extension == "apk") return ANDROID_PACKAGE_MIME
+        if (mimetype.isNotBlank() && !mimetype.equals("application/octet-stream", ignoreCase = true)) {
+            return mimetype
+        }
+        return MimeTypeMap.getSingleton().getMimeTypeFromExtension(extension)
+            ?: mimetype.ifBlank { "application/octet-stream" }
     }
 
     // Privacy Shield Whitelist Toggle
