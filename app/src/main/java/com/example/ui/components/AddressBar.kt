@@ -72,6 +72,7 @@ fun AddressBar(
     isEditingExternally: Boolean? = null,
     onNavigate: (String) -> Unit,
     onReload: () -> Unit,
+    onHardReload: () -> Unit,
     onStop: () -> Unit,
     onToggleBookmark: () -> Unit,
     onOpenTabs: () -> Unit,
@@ -853,6 +854,7 @@ fun AddressBar(
                 context.startActivity(android.content.Intent.createChooser(shareIntent, "Share link"))
             },
             onShowQrCode = onShowQrCode,
+            onHardReload = onHardReload,
             onDismiss = { showAddressActions = false }
         )
     }

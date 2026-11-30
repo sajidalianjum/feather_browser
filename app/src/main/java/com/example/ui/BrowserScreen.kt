@@ -290,6 +290,7 @@ fun BrowserScreen(
                                                 viewModel.navigateTo(it)
                                             },
                                             onReload = { viewModel.reload() },
+                                            onHardReload = { viewModel.hardReload() },
                                             onStop = { viewModel.stopLoading() },
                                             onToggleBookmark = { viewModel.toggleBookmarkCurrentUrl() },
                                             onOpenTabs = { dismissAddressBar(); viewModel.openSheet(ActiveSheet.TABS) },
@@ -387,6 +388,7 @@ fun BrowserScreen(
                                     viewModel.navigateTo(it)
                                 },
                                 onReload = { viewModel.reload() },
+                                onHardReload = { viewModel.hardReload() },
                                 onStop = { viewModel.stopLoading() },
                                 onToggleBookmark = { viewModel.toggleBookmarkCurrentUrl() },
                                 onEditingChanged = { isAddressBarEditing = it },

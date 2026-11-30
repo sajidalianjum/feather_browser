@@ -1143,6 +1143,22 @@ class BrowserViewModel(
         }
     }
 
+    /**
+     * Reloads the current page with the cache bypassed. Drops cached resources for the
+     * active profile and reloads with LOAD_NO_CACHE; the WebView restores its normal
+     * cache mode once the load completes (or fails).
+     */
+    fun hardReload() {
+        setBarsVisible(true)
+        val tabId = _activeTabId.value
+        if (tabId.isNotBlank()) {
+            viewModelScope.launch {
+                failedMainFrameUrls.remove(tabId)
+                _webViewActionEvent.emit(WebViewAction.HardReload(targetTabId = tabId))
+            }
+        }
+    }
+
     fun stopLoading() {
         val tabId = _activeTabId.value
         if (tabId.isNotBlank()) {
@@ -1900,6 +1916,7 @@ sealed class WebViewAction {
 
     data class LoadUrl(val url: String, override val targetTabId: String? = null) : WebViewAction()
     data class Reload(override val targetTabId: String? = null) : WebViewAction()
+    data class HardReload(override val targetTabId: String? = null) : WebViewAction()
     data class StopLoading(override val targetTabId: String? = null) : WebViewAction()
     data class GoBack(override val targetTabId: String? = null) : WebViewAction()
     data class GoForward(override val targetTabId: String? = null) : WebViewAction()

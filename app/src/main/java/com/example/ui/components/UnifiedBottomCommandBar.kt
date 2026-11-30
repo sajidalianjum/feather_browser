@@ -97,6 +97,7 @@ fun UnifiedBottomCommandBar(
     onOpenProfiles: () -> Unit,
     onNavigate: (String) -> Unit,
     onReload: () -> Unit,
+    onHardReload: () -> Unit,
     onStop: () -> Unit,
     onToggleBookmark: () -> Unit,
     modifier: Modifier = Modifier,
@@ -1137,6 +1138,7 @@ fun UnifiedBottomCommandBar(
                 context.startActivity(android.content.Intent.createChooser(shareIntent, "Share link"))
             },
             onShowQrCode = onShowQrCode,
+            onHardReload = onHardReload,
             onDismiss = { showAddressActions = false }
         )
     }

@@ -7,6 +7,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.*
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
@@ -42,6 +43,7 @@ fun AddressActionsSheet(
     onCopyLink: (String) -> Unit,
     onPasteAndGo: (String) -> Unit,
     onShareLink: (String) -> Unit,
+    onHardReload: (() -> Unit)? = null,
     onShowQrCode: ((String, String) -> Unit)? = null,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier
@@ -131,6 +133,19 @@ fun AddressActionsSheet(
                         }
                     }
                 }
+            }
+
+            if (onHardReload != null && url.isNotBlank()) {
+                AddressActionItem(
+                    icon = Icons.Default.Refresh,
+                    title = "Hard reload",
+                    subtitle = "Reload without cache",
+                    testTag = "address_actions_hard_reload",
+                    onClick = {
+                        onDismiss()
+                        onHardReload()
+                    }
+                )
             }
 
             AddressActionItem(

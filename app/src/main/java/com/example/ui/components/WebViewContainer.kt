@@ -171,6 +171,9 @@ class PersistentWebView(context: Context) : WebView(context) {
 
     private var isReleased = false
 
+    /** True while a hard reload is in flight; the cache mode is restored when it finishes. */
+    var isHardReloading: Boolean = false
+
     /**
      * Idempotent teardown for WebView recreation flows (browser theme flip / renderer crash
      * recreation / tab close). Several flows may race to destroy the same instance, e.g. the
@@ -324,6 +327,16 @@ class PersistentWebView(context: Context) : WebView(context) {
             super.onResume()
         } catch (e: Throwable) { }
     }
+}
+
+/** Restores normal caching after a one-shot hard reload, if one is still in flight. */
+private fun restoreDefaultCacheMode(view: WebView?) {
+    val persistent = view as? PersistentWebView ?: return
+    if (!persistent.isHardReloading) return
+    persistent.isHardReloading = false
+    try {
+        view.settings.cacheMode = WebSettings.LOAD_DEFAULT
+    } catch (t: Throwable) { }
 }
 
 class FeatherMediaBridge(
@@ -570,6 +583,16 @@ fun WebViewContainer(
                     }
                 }
                 is WebViewAction.Reload -> {
+                    webView.reload()
+                }
+                is WebViewAction.HardReload -> {
+                    // Drop cached resources for this profile, then force a cache-free reload.
+                    // restoreDefaultCacheMode() puts normal caching back once the load ends.
+                    try {
+                        webView.clearCache(true)
+                    } catch (t: Throwable) { }
+                    webView.settings.cacheMode = WebSettings.LOAD_NO_CACHE
+                    (webView as? PersistentWebView)?.isHardReloading = true
                     webView.reload()
                 }
                 is WebViewAction.StopLoading -> {
@@ -1108,6 +1131,7 @@ fun WebViewContainer(
 
                             override fun onPageFinished(view: WebView?, url: String?) {
                                 super.onPageFinished(view, url)
+                                restoreDefaultCacheMode(view)
                                 url?.let {
                                     viewModel.onPageFinished(tabId, it)
                                 }
@@ -1180,6 +1204,7 @@ fun WebViewContainer(
                             ) {
                                 super.onReceivedError(view, request, error)
                                 if (request?.isForMainFrame == true) {
+                                    restoreDefaultCacheMode(view)
                                     val failingUrl = request.url.toString()
                                     val errCode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
                                         error?.errorCode ?: -1
