@@ -411,6 +411,8 @@ fun WebViewContainer(
     pageTextZoom: Int = 100,
     isAddressBarEditing: Boolean = false,
     onDismissAddressBar: (() -> Unit)? = null,
+    /** Compact external mode uses the WebView's native selection menu instead. */
+    enableLinkContextMenu: Boolean = true,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -890,6 +892,7 @@ fun WebViewContainer(
                         // Long-press context menu for links, images, and image-links
                         isLongClickable = true
                         setOnLongClickListener { v ->
+                            if (!enableLinkContextMenu) return@setOnLongClickListener false
                             val hitTest = hitTestResult ?: return@setOnLongClickListener false
                             val type = hitTest.type
                             val extra = hitTest.extra

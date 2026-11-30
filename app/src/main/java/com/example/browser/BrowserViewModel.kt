@@ -11,6 +11,8 @@ import android.os.Environment
 import android.webkit.URLUtil
 import android.widget.Toast
 import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.example.data.AppDatabase
 import com.example.data.BrowserPreferences
@@ -32,7 +34,21 @@ import kotlinx.coroutines.launch
 import java.util.UUID
 
 @OptIn(ExperimentalCoroutinesApi::class)
-class BrowserViewModel(application: Application) : AndroidViewModel(application) {
+class BrowserViewModel(
+    application: Application,
+    /** Compact custom-tabs-style session opened from another app. */
+    private val isExternalSession: Boolean = false
+) : AndroidViewModel(application) {
+
+    companion object {
+        fun factory(application: Application, isExternalSession: Boolean): ViewModelProvider.Factory =
+            object : ViewModelProvider.Factory {
+                override fun <T : ViewModel> create(modelClass: Class<T>): T {
+                    @Suppress("UNCHECKED_CAST")
+                    return BrowserViewModel(application, isExternalSession) as T
+                }
+            }
+    }
 
     private val context: Context get() = getApplication()
     private val database = AppDatabase.getDatabase(context)
@@ -534,7 +550,11 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             repository.clearPrivateTabs()
             repository.initializeDefaultProfilesIfNeeded()
             repository.initializeDefaultShortcutsIfNeeded("default_personal")
-            loadTabsForProfile(_currentProfileId.value)
+            // A compact external session owns exactly one ephemeral tab, created by
+            // startExternalSession(). Never resurrect the user's normal tab list here.
+            if (!isExternalSession) {
+                loadTabsForProfile(_currentProfileId.value)
+            }
             if (isWeatherOnNewTab.value) {
                 weatherRepository.refreshWeather(forceNetwork = false)
             }
@@ -1027,24 +1047,84 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
             }
             viewModelScope.launch {
                 _webViewActionEvent.emit(WebViewAction.LoadUrl(secureUrl, targetTabId = tabId))
-                val cur = currentTabs.value.find { it.id == tabId }
-                if (cur != null) {
-                    repository.saveTab(cur.copy(url = secureUrl, lastAccessedAt = System.currentTimeMillis()))
-                } else {
-                    repository.saveTab(
-                        BrowserTab(
-                            id = tabId,
-                            profileId = if (_isPrivateMode.value) "private_session" else _currentProfileId.value,
-                            url = secureUrl,
-                            title = secureUrl,
-                            isPrivate = _isPrivateMode.value,
-                            sortOrder = (currentTabs.value.maxOfOrNull { it.sortOrder } ?: 0L) +
-                                BrowserRepository.TAB_ORDER_STEP
+                // Compact external sessions are deliberately never written to the
+                // tab list; their tab exists only as long as the custom tab does.
+                if (!isExternalSession) {
+                    val cur = currentTabs.value.find { it.id == tabId }
+                    if (cur != null) {
+                        repository.saveTab(cur.copy(url = secureUrl, lastAccessedAt = System.currentTimeMillis()))
+                    } else {
+                        repository.saveTab(
+                            BrowserTab(
+                                id = tabId,
+                                profileId = if (_isPrivateMode.value) "private_session" else _currentProfileId.value,
+                                url = secureUrl,
+                                title = secureUrl,
+                                isPrivate = _isPrivateMode.value,
+                                sortOrder = (currentTabs.value.maxOfOrNull { it.sortOrder } ?: 0L) +
+                                    BrowserRepository.TAB_ORDER_STEP
+                            )
                         )
-                    )
+                    }
                 }
             }
         }
+    }
+
+    /**
+     * Opens a link fired at Feather by another app in a single, ephemeral tab.
+     * No persisted tab row is created, so the normal browser's tab list is untouched.
+     */
+    fun startExternalSession(url: String) {
+        if (!isExternalSession || url.isBlank()) return
+        val parsed = UrlUtils.parseInputToUrl(url, searchEngine.value)
+        val sanitized = UrlSanitizer.sanitize(parsed, stripTrackingParams.value)
+        val secureUrl = UrlUtils.applyHttpsMode(sanitized, httpsMode.value)
+        if (secureUrl == null) {
+            Toast.makeText(context, "HTTPS-only mode blocked this insecure address", Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (secureUrl.isBlank()) return
+
+        setBarsVisible(true)
+        val isNewSession = _activeTabId.value.isBlank()
+        val tabId = if (isNewSession) UUID.randomUUID().toString() else _activeTabId.value
+        _activeTabId.value = tabId
+        recordedHistoryUrls.remove(tabId)
+        httpsFallbackUrls.remove(tabId)
+        failedMainFrameUrls.remove(tabId)
+        _activeTabState.value = ActiveTabState(
+            id = tabId,
+            profileId = _currentProfileId.value,
+            url = secureUrl,
+            title = secureUrl,
+            isSecure = UrlUtils.isHttps(secureUrl),
+            isLoading = true,
+            progress = 10
+        )
+        // WebViewContainer loads its initialUrl on creation; only an already
+        // mounted WebView needs an explicit navigation event.
+        if (!isNewSession) {
+            viewModelScope.launch {
+                _webViewActionEvent.emit(WebViewAction.LoadUrl(secureUrl, targetTabId = tabId))
+            }
+        }
+    }
+
+    /** Tears down the compact session without touching the user's saved tabs. */
+    fun closeExternalSession() {
+        if (!isExternalSession) return
+        val tabId = _activeTabId.value
+        if (tabId.isNotBlank()) {
+            viewModelScope.launch {
+                _webViewActionEvent.emit(WebViewAction.StopLoading(targetTabId = tabId))
+            }
+        }
+        try {
+            com.example.media.MediaSessionManager.stopPlayback(context)
+        } catch (_: Throwable) { }
+        _activeTabId.value = ""
+        _activeTabState.value = null
     }
 
     fun reload() {
@@ -1280,8 +1360,12 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
         }
         viewModelScope.launch {
             val cur = currentTabs.value.find { it.id == tabId } ?: repository.getTab(tabId)
-            if (cur != null) {
-                if (cur.title != title) {
+            // Compact external tabs are intentionally not persisted, but their
+            // visits still belong in the active profile's History.
+            val historyProfileId = cur?.profileId
+                ?: if (isExternalSession) _currentProfileId.value else null
+            if (cur != null || historyProfileId != null) {
+                if (cur != null && cur.title != title) {
                     repository.saveTab(cur.copy(title = title))
                 }
 
@@ -1289,15 +1373,15 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
                 // navigation. Record one history visit for the URL, not one
                 // row for every title mutation.
                 val url = if (tabId == _activeTabId.value) {
-                    _activeTabState.value?.url ?: cur.url
+                    _activeTabState.value?.url ?: cur?.url.orEmpty()
                 } else {
-                    cur.url
+                    cur?.url.orEmpty()
                 }
-                if (url.isNotBlank() && url != "about:blank" && !cur.isPrivate) {
+                if (url.isNotBlank() && url != "about:blank" && cur?.isPrivate != true) {
                     val previousUrl = recordedHistoryUrls.put(tabId, url)
                     if (previousUrl != url) {
                         repository.recordHistory(
-                            profileId = cur.profileId,
+                            profileId = historyProfileId!!,
                             title = title,
                             url = url,
                             isPrivate = false
@@ -1487,7 +1571,11 @@ class BrowserViewModel(application: Application) : AndroidViewModel(application)
 
         try {
             val launchIntent = Intent(Intent.ACTION_VIEW, Uri.parse(cleanUrl)).apply {
-                setPackage(context.packageName)
+                // Pinned website shortcuts are full-browser entry points, not
+                // external links; target MainActivity explicitly so they keep
+                // opening the normal browser after the VIEW filter moved to the
+                // compact external activity.
+                setClass(context, com.example.MainActivity::class.java)
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
             }
             val shortcutId = "web_" + cleanUrl.hashCode().toUInt().toString(16)

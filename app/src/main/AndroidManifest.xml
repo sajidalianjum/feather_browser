@@ -32,6 +32,23 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+        </activity>
+
+        <!--
+            External links (default-browser / in-app webviews) open in a compact,
+            custom-tabs-style activity instead of the full browser. A dedicated
+            document task means closing it returns to the app that opened the link.
+        -->
+        <activity
+            android:name=".ExternalBrowserActivity"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden"
+            android:documentLaunchMode="always"
+            android:exported="true"
+            android:hardwareAccelerated="true"
+            android:label="@string/app_name"
+            android:taskAffinity=""
+            android:theme="@style/Theme.MyApplication"
+            android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
@@ -40,6 +57,7 @@
                 <data android:scheme="https" />
             </intent-filter>
         </activity>
+
         <service
             android:name="com.example.media.MediaPlaybackService"
             android:exported="false"
