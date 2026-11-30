@@ -34,16 +34,28 @@ import kotlinx.coroutines.launch
 import java.util.UUID
 
 @OptIn(ExperimentalCoroutinesApi::class)
-class BrowserViewModel(
+class BrowserViewModel @JvmOverloads constructor(
     application: Application,
     /** Compact custom-tabs-style session opened from another app. */
     private val isExternalSession: Boolean = false
 ) : AndroidViewModel(application) {
 
     companion object {
-        fun factory(application: Application, isExternalSession: Boolean): ViewModelProvider.Factory =
+        /**
+         * The `@JvmOverloads` on the primary constructor keeps a real
+         * `BrowserViewModel(Application)` JVM constructor available, which is what
+         * `AndroidViewModelFactory` reflects on when an Activity uses plain
+         * `by viewModels()`. Kotlin default arguments alone do not emit it.
+         */
+        fun factory(
+            application: Application,
+            isExternalSession: Boolean = false
+        ): ViewModelProvider.Factory =
             object : ViewModelProvider.Factory {
                 override fun <T : ViewModel> create(modelClass: Class<T>): T {
+                    require(modelClass.isAssignableFrom(BrowserViewModel::class.java)) {
+                        "Unknown ViewModel class: ${modelClass.name}"
+                    }
                     @Suppress("UNCHECKED_CAST")
                     return BrowserViewModel(application, isExternalSession) as T
                 }

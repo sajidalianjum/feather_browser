@@ -24,7 +24,11 @@ import com.example.ui.theme.MyApplicationTheme
 
 class MainActivity : ComponentActivity() {
 
-    private val viewModel: BrowserViewModel by viewModels()
+    // Build the ViewModel through the same explicit factory the compact external
+    // browser uses instead of relying on AndroidViewModelFactory reflection.
+    private val viewModel: BrowserViewModel by viewModels(
+        factoryProducer = { BrowserViewModel.factory(application, isExternalSession = false) }
+    )
     private var notificationPermissionRequested = false
 
     private val notificationPermissionLauncher = registerForActivityResult(
