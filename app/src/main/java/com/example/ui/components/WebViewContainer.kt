@@ -859,10 +859,15 @@ fun WebViewContainer(
     // owning the audio session, the shim reports real visibility again so page timers and
     // the injected media polls can be throttled while the tab is hidden.
     LaunchedEffect(webViewRef, allowBackgroundPlaybackHere) {
-        webViewRef?.evaluateJavascript(
-            FingerprintScriptGenerator.generateBackgroundPlayActiveScript(allowBackgroundPlaybackHere),
-            null
-        )
+        val view = webViewRef ?: return@LaunchedEffect
+        // The WebView may already be torn down (hibernation, tab close) when this effect
+        // resumes, and evaluateJavascript() is not valid after destroy().
+        try {
+            view.evaluateJavascript(
+                FingerprintScriptGenerator.generateBackgroundPlayActiveScript(allowBackgroundPlaybackHere),
+                null
+            )
+        } catch (e: Throwable) { }
     }
 
     DisposableEffect(tabId) {

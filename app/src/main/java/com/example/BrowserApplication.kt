@@ -96,7 +96,9 @@ class BrowserApplication : Application() {
                 // Never pause page timers while a tab owns audio/video playback. A merely
                 // paused media session is fine: MediaSessionManager resumes timers before it
                 // dispatches a play/toggle command from the notification or lock screen.
-                if (MediaSessionManager.playbackOwnerTabId.value == null) {
+                if (!MediaSessionManager.isPlaybackActive() &&
+                    MediaSessionManager.playbackOwnerTabId.value == null
+                ) {
                     WebViewTimers.pause()
                 }
             }

@@ -92,6 +92,11 @@ object MediaSessionManager {
         val previous = webViewRegistry.put(tabId, java.lang.ref.WeakReference(webView))
         if (previous?.get() !== webView) {
             applyPlaybackOwnershipTo(webView, tabId == _playbackOwnerTabId.value)
+            // Keep the process-wide page-timer state in sync for this new renderer rather
+            // than relying on the caller having paused/resumed it already.
+            try {
+                com.example.browser.WebViewTimers.applyToNewWebView(webView)
+            } catch (e: Throwable) { }
         }
     }
 
@@ -254,7 +259,12 @@ object MediaSessionManager {
             com.example.browser.WebViewTimers.resume()
         } catch (e: Throwable) { }
         when (action) {
-            MediaControlAction.PLAY -> _playbackState.value = BrowserPlaybackState.PLAYING
+            MediaControlAction.PLAY -> {
+                _playbackState.value = BrowserPlaybackState.PLAYING
+                // Whoever was last audible keeps the background-play privilege; the page
+                // confirms this with its next updatePlaybackState() report.
+                _activeMediaTabId.value?.let { _playbackOwnerTabId.value = it }
+            }
             MediaControlAction.PAUSE -> {
                 _playbackState.value = BrowserPlaybackState.PAUSED
                 _playbackOwnerTabId.value = null
@@ -265,6 +275,7 @@ object MediaSessionManager {
                     _playbackOwnerTabId.value = null
                 } else {
                     _playbackState.value = BrowserPlaybackState.PLAYING
+                    _activeMediaTabId.value?.let { _playbackOwnerTabId.value = it }
                 }
             }
             MediaControlAction.STOP -> {

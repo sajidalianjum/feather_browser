@@ -139,7 +139,8 @@ fun BrowserScreen(
     LaunchedEffect(Unit) {
         while (true) {
             delay(60_000)
-            viewModel.evictIdleTabs()
+            // A periodic maintenance tick must never be able to crash the browser.
+            runCatching { viewModel.evictIdleTabs() }
         }
     }
 
@@ -147,9 +148,11 @@ fun BrowserScreen(
     // system kills the process, so the tab rows survive and reload on demand.
     LaunchedEffect(Unit) {
         com.example.browser.MemoryPressureRelay.events.collect { level ->
-            viewModel.evictIdleTabs(
-                aggressive = level >= com.example.browser.MemoryPressureRelay.LEVEL_CRITICAL
-            )
+            runCatching {
+                viewModel.evictIdleTabs(
+                    aggressive = level >= com.example.browser.MemoryPressureRelay.LEVEL_CRITICAL
+                )
+            }
         }
     }
 
