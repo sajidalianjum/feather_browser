@@ -48,8 +48,29 @@ object MediaSessionManager {
     private val _playbackState = MutableStateFlow(BrowserPlaybackState.IDLE)
     val playbackState = _playbackState.asStateFlow()
 
+    /** True while the page is actually producing audio/video (not just paused with a session). */
+    fun isPlaybackActive(): Boolean =
+        _playbackState.value == BrowserPlaybackState.PLAYING ||
+            _playbackState.value == BrowserPlaybackState.BUFFERING
+
+    /**
+     * True while a real media session exists (playing, paused, or buffering with the
+     * foreground service). A page that merely published metadata on load without ever
+     * playing does not count.
+     */
+    fun hasMediaSession(): Boolean =
+        isServiceActive || _playbackState.value != BrowserPlaybackState.IDLE
+
     private val _activeMediaTabId = MutableStateFlow<String?>(null)
     val activeMediaTabId = _activeMediaTabId.asStateFlow()
+
+    /**
+     * The tab that is actually producing audio/video right now. Unlike
+     * [activeMediaTabId], this is not changed by metadata updates from idle media pages,
+     * so the browser can scope background-play visibility to the one tab that needs it.
+     */
+    private val _playbackOwnerTabId = MutableStateFlow<String?>(null)
+    val playbackOwnerTabId = _playbackOwnerTabId.asStateFlow()
 
     private val _currentPositionMs = MutableStateFlow(0L)
     val currentPositionMs = _currentPositionMs.asStateFlow()
@@ -68,12 +89,43 @@ object MediaSessionManager {
     private var isServiceActive = false
 
     fun registerWebView(tabId: String, webView: android.webkit.WebView) {
-        webViewRegistry[tabId] = java.lang.ref.WeakReference(webView)
+        val previous = webViewRegistry.put(tabId, java.lang.ref.WeakReference(webView))
+        if (previous?.get() !== webView) {
+            applyPlaybackOwnershipTo(webView, tabId == _playbackOwnerTabId.value)
+        }
     }
 
     fun unregisterWebView(tabId: String) {
         webViewRegistry.remove(tabId)
     }
+
+    /**
+     * Applies the current audio ownership to every live WebView. This is called whenever the
+     * playing tab changes, and not only from Compose: the activity may be stopped while the
+     * user pauses/resumes from the notification, when UI state collection is paused.
+     */
+    private fun applyPlaybackOwnership() {
+        val ownerTabId = _playbackOwnerTabId.value
+        webViewRegistry.forEach { (tabId, ref) ->
+            ref.get()?.let { view -> applyPlaybackOwnershipTo(view, tabId == ownerTabId) }
+        }
+    }
+
+    private fun applyPlaybackOwnershipTo(view: android.webkit.WebView, allowed: Boolean) {
+        view.post {
+            try {
+                (view as? BackgroundPlaybackHost)?.allowBackgroundPlayback = allowed
+                view.evaluateJavascript(
+                    "(function(){try{window.__feather_bg_active=$allowed;}catch(e){}})();",
+                    null
+                )
+            } catch (e: Throwable) { }
+        }
+    }
+
+    /** Any currently registered WebView, used to drive process-wide WebView state. */
+    fun anyLiveWebView(): android.webkit.WebView? =
+        webViewRegistry.values.asSequence().mapNotNull { it.get() }.firstOrNull()
 
     fun updateMetadata(
         context: Context,
@@ -150,6 +202,12 @@ object MediaSessionManager {
 
         _playbackState.value = state
         _activeMediaTabId.value = tabId
+        if (isNewActive) {
+            _playbackOwnerTabId.value = tabId
+        } else if (_playbackOwnerTabId.value == tabId) {
+            _playbackOwnerTabId.value = null
+        }
+        applyPlaybackOwnership()
 
         if (state == BrowserPlaybackState.ENDED) {
             onMediaEnded(context, tabId)
@@ -190,13 +248,32 @@ object MediaSessionManager {
     }
 
     fun dispatchAction(action: MediaControlAction) {
+        // The browser may have paused page timers while it sat in the background with no
+        // active playback. A notification play/toggle must wake the page before dispatching.
+        try {
+            com.example.browser.WebViewTimers.resume()
+        } catch (e: Throwable) { }
         when (action) {
             MediaControlAction.PLAY -> _playbackState.value = BrowserPlaybackState.PLAYING
-            MediaControlAction.PAUSE -> _playbackState.value = BrowserPlaybackState.PAUSED
-            MediaControlAction.TOGGLE_PLAY_PAUSE -> { if (_playbackState.value == BrowserPlaybackState.PLAYING) _playbackState.value = BrowserPlaybackState.PAUSED else _playbackState.value = BrowserPlaybackState.PLAYING }
-            MediaControlAction.STOP -> _playbackState.value = BrowserPlaybackState.PAUSED
+            MediaControlAction.PAUSE -> {
+                _playbackState.value = BrowserPlaybackState.PAUSED
+                _playbackOwnerTabId.value = null
+            }
+            MediaControlAction.TOGGLE_PLAY_PAUSE -> {
+                if (_playbackState.value == BrowserPlaybackState.PLAYING) {
+                    _playbackState.value = BrowserPlaybackState.PAUSED
+                    _playbackOwnerTabId.value = null
+                } else {
+                    _playbackState.value = BrowserPlaybackState.PLAYING
+                }
+            }
+            MediaControlAction.STOP -> {
+                _playbackState.value = BrowserPlaybackState.PAUSED
+                _playbackOwnerTabId.value = null
+            }
             else -> {}
         }
+        applyPlaybackOwnership()
         scope.launch {
             _controlActions.emit(action)
         }
@@ -209,13 +286,13 @@ object MediaSessionManager {
             webView.post {
                 val script = when (action) {
                     MediaControlAction.PLAY -> {
-                        "if (window.__feather_media_play) window.__feather_media_play(); else document.querySelector('video, audio')?.play();"
+                        "window.__feather_bg_active = true; if (window.__feather_media_play) window.__feather_media_play(); else document.querySelector('video, audio')?.play();"
                     }
                     MediaControlAction.PAUSE -> {
                         "if (window.__feather_media_pause) window.__feather_media_pause(); else document.querySelector('video, audio')?.pause();"
                     }
                     MediaControlAction.TOGGLE_PLAY_PAUSE -> {
-                        "if (window.__feather_media_toggle) window.__feather_media_toggle(); else if (window.__feather_media_play) window.__feather_media_play(); else document.querySelector('video, audio')?.play();"
+                        "window.__feather_bg_active = true; if (window.__feather_media_toggle) window.__feather_media_toggle(); else if (window.__feather_media_play) window.__feather_media_play(); else document.querySelector('video, audio')?.play();"
                     }
                     MediaControlAction.NEXT -> {
                         "if (window.__feather_media_next) window.__feather_media_next();"
@@ -254,9 +331,11 @@ object MediaSessionManager {
         _playbackState.value = BrowserPlaybackState.IDLE
         _currentMetadata.value = null
         _activeMediaTabId.value = null
+        _playbackOwnerTabId.value = null
         _currentPositionMs.value = 0L
         _currentPlaybackRate.value = 1f
         isServiceActive = false
+        applyPlaybackOwnership()
         stopService(context)
     }
 

@@ -8,6 +8,7 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import android.os.Environment
+import android.os.PowerManager
 import android.webkit.MimeTypeMap
 import android.webkit.URLUtil
 import android.widget.Toast
@@ -20,6 +21,7 @@ import com.example.data.BrowserPreferences
 import com.example.data.BookmarkExportHelper
 import com.example.data.BrowserRepository
 import com.example.data.model.*
+import com.example.media.MediaSessionManager
 import com.example.privacy.ContentBlocker
 import com.example.privacy.PrivacyManager
 import com.example.privacy.ProfileProxyManager
@@ -291,6 +293,20 @@ class BrowserViewModel @JvmOverloads constructor(
     val hideCookieBanners = MutableStateFlow(preferences.isHideCookieBannersEnabled())
     val pageTextZoom = MutableStateFlow(preferences.getDefaultTextZoom())
 
+    // Battery / memory saver: live WebViews are capped and idle tabs are hibernated.
+    // Timeout 0 means "never unload on idle"; max 0 means "unlimited live tabs".
+    val tabUnloadTimeoutMinutes = MutableStateFlow(preferences.getTabUnloadTimeoutMinutes())
+    val maxLiveTabs = MutableStateFlow(preferences.getMaxLiveTabs())
+    val unloadInBatterySaver = MutableStateFlow(preferences.isUnloadInBatterySaverEnabled())
+
+    private val _hibernatedTabIds = MutableStateFlow<Set<String>>(emptySet())
+
+    /** Tabs whose WebView has been destroyed; their Room row (URL/title/order) is intact. */
+    val hibernatedTabIds: StateFlow<Set<String>> = _hibernatedTabIds.asStateFlow()
+
+    private val tabLastActiveAt = mutableMapOf<String, Long>()
+    private val tabScrollPositions = mutableMapOf<String, Int>()
+
     // Recently closed non-private tabs (per profile, capped at 10) for Undo / Reopen Closed Tab
     private val _recentlyClosedTabs = MutableStateFlow<List<BrowserTab>>(emptyList())
     val recentlyClosedTabs: StateFlow<List<BrowserTab>> = _recentlyClosedTabs.asStateFlow()
@@ -447,6 +463,124 @@ class BrowserViewModel @JvmOverloads constructor(
         val clamped = zoomPercent.coerceIn(50, 200)
         pageTextZoom.value = clamped
         preferences.setDefaultTextZoom(clamped)
+    }
+
+    fun setTabUnloadTimeoutMinutes(minutes: Int) {
+        val clamped = minutes.coerceIn(0, 24 * 60)
+        tabUnloadTimeoutMinutes.value = clamped
+        preferences.setTabUnloadTimeoutMinutes(clamped)
+        evictIdleTabs()
+        releaseHibernationIfFullyDisabled()
+    }
+
+    fun setMaxLiveTabs(maxLive: Int) {
+        val clamped = maxLive.coerceIn(0, 32)
+        maxLiveTabs.value = clamped
+        preferences.setMaxLiveTabs(clamped)
+        evictIdleTabs()
+        releaseHibernationIfFullyDisabled()
+    }
+
+    fun setUnloadInBatterySaver(enabled: Boolean) {
+        unloadInBatterySaver.value = enabled
+        preferences.setUnloadInBatterySaverEnabled(enabled)
+        if (enabled) evictIdleTabs() else releaseHibernationIfFullyDisabled()
+    }
+
+    /**
+     * "No timeout" + "Unlimited live tabs" is the explicit opt-out; bring every restored
+     * tab back to life instead of leaving it hibernated from the startup seed.
+     */
+    private fun releaseHibernationIfFullyDisabled() {
+        val userDisabled = tabUnloadTimeoutMinutes.value == 0 && maxLiveTabs.value == 0
+        val batterySaverActive = unloadInBatterySaver.value && isPowerSaveMode()
+        if (userDisabled && !batterySaverActive && _hibernatedTabIds.value.isNotEmpty()) {
+            _hibernatedTabIds.value = emptySet()
+        }
+    }
+
+    fun saveTabScrollPosition(tabId: String, scrollY: Int) {
+        if (scrollY <= 0) return
+        tabScrollPositions[tabId] = scrollY
+    }
+
+    fun consumeTabScrollPosition(tabId: String): Int? = tabScrollPositions.remove(tabId)
+
+    private fun isPowerSaveMode(): Boolean = try {
+        (context.getSystemService(Context.POWER_SERVICE) as? PowerManager)?.isPowerSaveMode == true
+    } catch (e: Throwable) {
+        false
+    }
+
+    /**
+     * Destroys the WebViews of least-recently-used background tabs. Only the live view is
+     * released: the Room row (URL, title, favicon, sort order) is untouched, so selecting
+     * the tab recreates its WebView from the persisted URL. The active tab and the tab that
+     * owns the media session are never hibernated, which keeps background audio and the
+     * lock-screen player intact.
+     */
+    fun evictIdleTabs(aggressive: Boolean = false, now: Long = System.currentTimeMillis()) {
+        val tabs = currentTabs.value
+        if (tabs.size <= 1) return
+
+        val protectedIds = buildSet {
+            if (_activeTabId.value.isNotBlank()) add(_activeTabId.value)
+            if (MediaSessionManager.hasMediaSession()) {
+                MediaSessionManager.activeMediaTabId.value?.let { add(it) }
+            }
+            MediaSessionManager.playbackOwnerTabId.value?.let { add(it) }
+        }
+
+        val batterySaver = unloadInBatterySaver.value && isPowerSaveMode()
+        val timeoutMinutes = when {
+            aggressive -> 0
+            batterySaver -> 5
+            else -> tabUnloadTimeoutMinutes.value
+        }
+        val maxLive = when {
+            aggressive -> protectedIds.size
+            batterySaver -> {
+                val configured = maxLiveTabs.value
+                if (configured > 0) minOf(configured, 3) else 3
+            }
+            else -> maxLiveTabs.value
+        }
+
+        val toHibernate = TabHibernationPolicy.selectForHibernation(
+            tabs = tabs,
+            protectedIds = protectedIds,
+            hibernatedIds = _hibernatedTabIds.value,
+            timeoutMinutes = timeoutMinutes,
+            maxLiveTabs = maxLive,
+            lastActiveAt = tabLastActiveAt,
+            now = now,
+            aggressive = aggressive
+        )
+
+        if (toHibernate.isNotEmpty()) {
+            _hibernatedTabIds.update { it + toHibernate }
+        }
+    }
+
+    /**
+     * Restored tabs start hibernated except the one that will be activated immediately.
+     * This is the same mechanism as idle hibernation, applied at process start, so a
+     * session with many tabs does not load and render every page at once.
+     */
+    private fun seedHibernationForRestoredTabs(tabs: List<BrowserTab>) {
+        tabLastActiveAt.clear()
+        val now = System.currentTimeMillis()
+        tabs.forEach { tabLastActiveAt[it.id] = it.lastAccessedAt }
+        val activeId = _activeTabId.value.takeIf { id -> tabs.any { it.id == id } }
+            ?: tabs.minByOrNull { it.sortOrder }?.id
+        if (activeId != null) tabLastActiveAt[activeId] = now
+        // Explicit opt-out: both the idle timeout and the live-tab cap are off, so restore
+        // the previous behaviour of keeping every tab loaded.
+        if (tabUnloadTimeoutMinutes.value == 0 && maxLiveTabs.value == 0) {
+            _hibernatedTabIds.value = emptySet()
+            return
+        }
+        _hibernatedTabIds.value = tabs.map { it.id }.filterNot { it == activeId }.toSet()
     }
 
     fun switchAdjacentTab(next: Boolean) {
@@ -622,8 +756,13 @@ class BrowserViewModel @JvmOverloads constructor(
     private fun loadTabsForProfile(profileId: String) {
         tabsJob?.cancel()
         tabsJob = viewModelScope.launch {
+            var seededHibernation = false
             repository.getTabsForProfile(profileId).collect { tabs ->
                 _normalTabs.value = tabs
+                if (!seededHibernation) {
+                    seededHibernation = true
+                    seedHibernationForRestoredTabs(tabs)
+                }
                 if (!_isPrivateMode.value) {
                     if (tabs.isEmpty()) {
                         _activeTabId.value = ""
@@ -675,6 +814,9 @@ class BrowserViewModel @JvmOverloads constructor(
         profiles.value.firstOrNull { it.id == profileId }?.let(::applyProfileSettings)
         _activeTabId.value = ""
         _activeTabState.value = null
+        _hibernatedTabIds.value = emptySet()
+        tabLastActiveAt.clear()
+        tabScrollPositions.clear()
         loadTabsForProfile(profileId)
         if (wasPrivate) clearPrivateSessionAsync()
         dismissSheet()
@@ -685,8 +827,14 @@ class BrowserViewModel @JvmOverloads constructor(
      * profile once Compose has detached the private WebViews.
      */
     private fun clearPrivateSessionAsync() {
+        val privateIds = privateTabs.value.map { it.id }.toSet()
         viewModelScope.launch {
             repository.clearTabsForProfile(WebViewProfileManager.PRIVATE_PROFILE_ID, true)
+            _hibernatedTabIds.update { it - privateIds }
+            privateIds.forEach {
+                tabLastActiveAt.remove(it)
+                tabScrollPositions.remove(it)
+            }
             delay(500)
             WebViewProfileManager.clearProfileData(
                 context,
@@ -793,6 +941,9 @@ class BrowserViewModel @JvmOverloads constructor(
         _recentlyClosedTabs.update { list -> list.filterNot { it.profileId == profileId } }
         viewModelScope.launch {
             repository.deleteProfile(profileId)
+            _hibernatedTabIds.value = emptySet()
+            tabLastActiveAt.clear()
+            tabScrollPositions.clear()
             if (_currentProfileId.value == profileId) {
                 switchProfile(WebViewProfileManager.DEFAULT_PROFILE_ID)
             }
@@ -806,6 +957,8 @@ class BrowserViewModel @JvmOverloads constructor(
 
     private fun activateTab(tab: BrowserTab, autoDismiss: Boolean) {
         setBarsVisible(true)
+        tabLastActiveAt[tab.id] = System.currentTimeMillis()
+        _hibernatedTabIds.update { it - tab.id }
         _activeTabId.value = tab.id
         val navigation = navigationStates[tab.id]
         _activeTabState.value = ActiveTabState(
@@ -953,6 +1106,9 @@ class BrowserViewModel @JvmOverloads constructor(
                 pushClosedTabForUndo(liveTab)
             }
             repository.deleteTab(tabId)
+            _hibernatedTabIds.update { it - tabId }
+            tabLastActiveAt.remove(tabId)
+            tabScrollPositions.remove(tabId)
             navigationStates.remove(tabId)
             recordedHistoryUrls.remove(tabId)
             httpsFallbackUrls.remove(tabId)
@@ -987,6 +1143,9 @@ class BrowserViewModel @JvmOverloads constructor(
             } catch (e: Throwable) { }
             val profileId = if (_isPrivateMode.value) "private_session" else _currentProfileId.value
             repository.clearTabsForProfile(profileId, _isPrivateMode.value)
+            _hibernatedTabIds.value = emptySet()
+            tabLastActiveAt.clear()
+            tabScrollPositions.clear()
             navigationStates.clear()
             recordedHistoryUrls.clear()
             httpsFallbackUrls.clear()

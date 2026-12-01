@@ -19,6 +19,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.webkit.ScriptHandler
 import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewFeature
@@ -32,6 +33,7 @@ import com.example.privacy.FingerprintScriptGenerator
 import com.example.privacy.UrlSanitizer
 import com.example.privacy.WebViewProfileManager
 import com.example.privacy.YouTubeAdBlocker
+import com.example.media.BackgroundPlaybackHost
 import com.example.media.MediaControlAction
 import com.example.media.MediaSessionManager
 import com.example.media.BrowserPlaybackState
@@ -159,14 +161,25 @@ private fun installDocumentStartScripts(
     }
 }
 
-class PersistentWebView(context: Context) : WebView(context) {
-    var allowBackgroundPlayback: Boolean = true
+class PersistentWebView(context: Context) : WebView(context), BackgroundPlaybackHost {
+    override var allowBackgroundPlayback: Boolean = true
         set(value) {
-            val wasDisabled = field
+            val wasAllowed = field
             field = value
-            // When background playback gets disabled again (e.g. tab close / exit browser),
-            // re-sync real visibility so Chromium can release compositor/GPU resources.
-            if (wasDisabled && !value) restoreRealVisibility()
+            if (!wasAllowed && value) {
+                // Re-assert the faked visibility immediately. Compose may not call
+                // setVisibility() with a new value when a hidden tab starts playing, so
+                // without this Chromium would keep throttling the audio tab's timers.
+                try {
+                    if (lastRealViewVisibility != null) super.onVisibilityChanged(this, View.VISIBLE)
+                    if (lastRealWindowVisibility != null) super.onWindowVisibilityChanged(View.VISIBLE)
+                } catch (e: Throwable) { }
+            } else if (wasAllowed && !value) {
+                // When background playback stops (tab close / pause / another tab takes
+                // over), re-sync real visibility so Chromium can release compositor/GPU
+                // resources.
+                restoreRealVisibility()
+            }
         }
 
     private var isReleased = false
@@ -285,11 +298,13 @@ class PersistentWebView(context: Context) : WebView(context) {
 
     override fun onVisibilityChanged(changedView: View, visibility: Int) {
         try {
+            // Always remember the real value so the spoof can be turned back on later
+            // (e.g. playback resumes from the lock screen) without waiting for another
+            // visibility callback.
+            lastRealViewVisibility = visibility
             if (allowBackgroundPlayback) {
-                lastRealViewVisibility = visibility
                 super.onVisibilityChanged(changedView, View.VISIBLE)
             } else {
-                lastRealViewVisibility = null
                 super.onVisibilityChanged(changedView, visibility)
             }
         } catch (e: Throwable) { }
@@ -297,11 +312,10 @@ class PersistentWebView(context: Context) : WebView(context) {
 
     override fun onWindowVisibilityChanged(visibility: Int) {
         try {
+            lastRealWindowVisibility = visibility
             if (allowBackgroundPlayback) {
-                lastRealWindowVisibility = visibility
                 super.onWindowVisibilityChanged(View.VISIBLE)
             } else {
-                lastRealWindowVisibility = null
                 super.onWindowVisibilityChanged(visibility)
             }
         } catch (e: Throwable) { }
@@ -429,6 +443,21 @@ fun WebViewContainer(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val playbackOwnerTabId by MediaSessionManager.playbackOwnerTabId.collectAsStateWithLifecycle()
+    // Ownership is authoritative: it is cleared when the owning page pauses/ends, and a
+    // stray pause report from a different tab cannot take visible-forever privilege away
+    // from the tab that is actually playing.
+    val isAudibleMediaTab = playbackOwnerTabId == tabId
+    // Background playback is a per-tab privilege, not a global one: only the tab that
+    // actually owns the audio session may pretend to be visible once it is hidden. Every
+    // other tab (including the selected one while the app is in Recents) stays genuinely
+    // hidden so Chromium can throttle its timers, animations, and compositor.
+    val allowBackgroundPlaybackHere = enableBackgroundPlay && isAudibleMediaTab
+    // The JS shim is pre-installed on the visible media tab so switching away cannot fire
+    // a visibilitychange before the tab is recognised as the audio owner. The shim itself
+    // only spoofs visibility while [allowBackgroundPlaybackHere] is true.
+    val installPlaybackShim =
+        enableBackgroundPlay && (isAudibleMediaTab || isActive)
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
     var defaultUserAgent by remember { mutableStateOf<String?>(null) }
     var customVideoView by remember { mutableStateOf<View?>(null) }
@@ -544,7 +573,8 @@ fun WebViewContainer(
     val currentAdBlockEnabled by rememberUpdatedState(isAdBlockEnabled)
     val currentWhitelistedDomains by rememberUpdatedState(whitelistedDomains)
     val currentBlockThirdPartyCookies by rememberUpdatedState(blockThirdPartyCookies)
-    val currentEnableBackgroundPlay by rememberUpdatedState(enableBackgroundPlay)
+    val currentEnableBackgroundPlayState by rememberUpdatedState(enableBackgroundPlay)
+    val currentInstallPlaybackShim by rememberUpdatedState(installPlaybackShim)
     val currentStripTrackingParams by rememberUpdatedState(stripTrackingParams)
     val currentSendPrivacySignals by rememberUpdatedState(sendPrivacySignals)
     val currentHideCookieBanners by rememberUpdatedState(hideCookieBanners)
@@ -762,7 +792,7 @@ fun WebViewContainer(
         webViewRef,
         effectiveProfileId,
         isAdBlockEnabled,
-        enableBackgroundPlay,
+        installPlaybackShim,
         sendPrivacySignals,
         hideCookieBanners,
         activePreset,
@@ -777,7 +807,7 @@ fun WebViewContainer(
                 webView = webView,
                 profileId = effectiveProfileId,
                 adBlockEnabled = isAdBlockEnabled,
-                backgroundPlayEnabled = enableBackgroundPlay,
+                backgroundPlayEnabled = installPlaybackShim,
                 sendPrivacySignals = sendPrivacySignals,
                 hideCookieBanners = hideCookieBanners,
                 preset = activePreset,
@@ -797,7 +827,7 @@ fun WebViewContainer(
             }
             if (isMediaSite(currentUrl)) {
                 webView.evaluateJavascript(FingerprintScriptGenerator.generateMediaSessionScript(), null)
-                if (enableBackgroundPlay) {
+                if (installPlaybackShim) {
                     webView.evaluateJavascript(FingerprintScriptGenerator.generateBackgroundPlayShimScript(), null)
                 }
             }
@@ -825,11 +855,24 @@ fun WebViewContainer(
         WebViewProfileManager.configureCookies(webView, effectiveProfileId, blockThirdPartyCookies)
     }
 
+    // Keep the page-visibility shim in sync with native visibility. When this tab stops
+    // owning the audio session, the shim reports real visibility again so page timers and
+    // the injected media polls can be throttled while the tab is hidden.
+    LaunchedEffect(webViewRef, allowBackgroundPlaybackHere) {
+        webViewRef?.evaluateJavascript(
+            FingerprintScriptGenerator.generateBackgroundPlayActiveScript(allowBackgroundPlaybackHere),
+            null
+        )
+    }
+
     DisposableEffect(tabId) {
         onDispose {
             try {
                 uploadMessageCallback?.onReceiveValue(null)
                 uploadMessageCallback = null
+                if (viewModel.hibernatedTabIds.value.contains(tabId)) {
+                    viewModel.saveTabScrollPosition(tabId, webViewRef?.scrollY ?: 0)
+                }
                 if (MediaSessionManager.activeMediaTabId.value == tabId) {
                     MediaSessionManager.onMediaEnded(context.applicationContext, tabId)
                 }
@@ -881,8 +924,12 @@ fun WebViewContainer(
                         WebViewProfileManager.applyToWebView(this, effectiveProfileId)
                         this.isAddressBarEditing = isAddressBarEditing
                         this.onDismissAddressBar = onDismissAddressBar
-                        allowBackgroundPlayback = enableBackgroundPlay
+                        this.allowBackgroundPlayback = allowBackgroundPlaybackHere
                         visibility = if (isActive) View.VISIBLE else View.GONE
+                        // Hidden tabs are de-prioritised by Chromium under memory pressure.
+                        // The one audio tab stays "visible" through the shim, so its
+                        // renderer keeps the normal priority it needs for playback.
+                        setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, true)
                         isFocusable = true
                         isFocusableInTouchMode = true
                         onScrollChangedListener = { deltaY, scrollY ->
@@ -1066,6 +1113,13 @@ fun WebViewContainer(
                                     try {
                                         val themeScript = FingerprintScriptGenerator.generateThemeScript(effectiveDark)
                                         view?.evaluateJavascript(themeScript, null)
+                                        view?.evaluateJavascript(
+                                            FingerprintScriptGenerator.generateBackgroundPlayActiveScript(
+                                                currentEnableBackgroundPlayState &&
+                                                    MediaSessionManager.playbackOwnerTabId.value == tabId
+                                            ),
+                                            null
+                                        )
                                     } catch (e: Exception) { }
                                 }
 
@@ -1079,7 +1133,7 @@ fun WebViewContainer(
                                                 FingerprintScriptGenerator.generateMediaSessionScript(),
                                                 null
                                             )
-                                            if (currentEnableBackgroundPlay) {
+                                            if (currentInstallPlaybackShim) {
                                                 view?.evaluateJavascript(
                                                     FingerprintScriptGenerator.generateBackgroundPlayShimScript(),
                                                     null
@@ -1144,6 +1198,12 @@ fun WebViewContainer(
                                     canGoForward = view?.canGoForward() ?: false
                                 )
 
+                                // A tab woken from hibernation reloads from its persisted URL.
+                                // Restore the reading position once so it feels like the same page.
+                                viewModel.consumeTabScrollPosition(tabId)?.let { savedScroll ->
+                                    view?.post { view.scrollTo(0, savedScroll) }
+                                }
+
                                 // Legacy WebView fallback: this is the old post-load path and is
                                 // only used when DOCUMENT_START_SCRIPT is unavailable.
                                 if (!supportsDocumentStart) {
@@ -1154,7 +1214,7 @@ fun WebViewContainer(
                                                 FingerprintScriptGenerator.generateMediaSessionScript(),
                                                 null
                                             )
-                                            if (currentEnableBackgroundPlay) {
+                                            if (currentInstallPlaybackShim) {
                                                 view?.evaluateJavascript(
                                                     FingerprintScriptGenerator.generateBackgroundPlayShimScript(),
                                                     null
@@ -1656,7 +1716,7 @@ fun WebViewContainer(
                             webView = this,
                             profileId = effectiveProfileId,
                             adBlockEnabled = isAdBlockEnabled,
-                            backgroundPlayEnabled = enableBackgroundPlay,
+                            backgroundPlayEnabled = installPlaybackShim,
                             sendPrivacySignals = sendPrivacySignals,
                             hideCookieBanners = hideCookieBanners,
                             preset = activePreset,
@@ -1682,10 +1742,15 @@ fun WebViewContainer(
                 },
                 update = { webView ->
                     webViewRef = webView
+                    if (webView is PersistentWebView) {
+                        // Toggle the visibility spoof before applying the real visibility so
+                        // an audio tab becoming audible while hidden is treated as visible,
+                        // and a tab that stopped playing is genuinely hidden again.
+                        webView.allowBackgroundPlayback = allowBackgroundPlaybackHere
+                    }
                     webView.visibility = if (isActive) View.VISIBLE else View.GONE
                     MediaSessionManager.registerWebView(tabId, webView)
                     if (webView is PersistentWebView) {
-                        webView.allowBackgroundPlayback = enableBackgroundPlay
                         webView.isAddressBarEditing = isAddressBarEditing
                         webView.onDismissAddressBar = onDismissAddressBar
                     }

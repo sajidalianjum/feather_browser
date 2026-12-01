@@ -56,7 +56,8 @@ fun TabsManagerScreen(
     profiles: List<BrowserProfile> = emptyList(),
     onSelectProfile: ((String) -> Unit)? = null,
     canReopenClosedTab: Boolean = false,
-    onReopenClosedTab: (() -> Unit)? = null
+    onReopenClosedTab: (() -> Unit)? = null,
+    hibernatedTabIds: Set<String> = emptySet()
 ) {
     // Chromium shows an equalizer badge on the tab that is producing sound; the same
     // indicator is rendered on the tab card so the audible tab can be told apart at a glance.
@@ -385,6 +386,7 @@ fun TabsManagerScreen(
                                 isActive = isActive,
                                 profileColor = profileColor,
                                 isPlayingMedia = isMediaPlaying && tab.id == mediaTabId,
+                                isHibernated = tab.id in hibernatedTabIds,
                                 onClick = { onSelectTab(tab.id) },
                                 onClose = { onCloseTab(tab.id) }
                             )
@@ -501,7 +503,8 @@ fun DownsideTabCard(
     profileColor: Color,
     onClick: () -> Unit,
     onClose: () -> Unit,
-    isPlayingMedia: Boolean = false
+    isPlayingMedia: Boolean = false,
+    isHibernated: Boolean = false
 ) {
     val isHome = tab.url.isBlank() || tab.url == "about:blank"
     val domain = if (isHome) "Home" else UrlUtils.extractDomain(tab.url)
@@ -630,6 +633,19 @@ fun DownsideTabCard(
                             modifier = Modifier
                                 .size(15.dp)
                                 .testTag("tab_media_indicator_${tab.id}")
+                        )
+                        Spacer(modifier = Modifier.width(5.dp))
+                    }
+
+                    // Hibernated tab: the page will reload from its saved address on tap.
+                    if (isHibernated && !isPlayingMedia) {
+                        Icon(
+                            imageVector = Icons.Default.Bedtime,
+                            contentDescription = "Hibernated tab",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier
+                                .size(14.dp)
+                                .testTag("tab_hibernated_indicator_${tab.id}")
                         )
                         Spacer(modifier = Modifier.width(5.dp))
                     }

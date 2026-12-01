@@ -546,6 +546,10 @@ object YouTubeAdBlocker {
             // fallback that re-attaches the observer when YouTube swaps the player node.
             attachAdObserver();
             setInterval(function() {
+                // A hidden, paused player cannot be showing an ad; skip the DOM work.
+                // While a video plays in the background the visibility shim keeps
+                // document.hidden false, so ad skipping keeps working there.
+                if (document.hidden) return;
                 attachAdObserver();
                 handleVideoAds();
             }, 500);

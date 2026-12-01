@@ -33,6 +33,12 @@ class BrowserPreferences(context: Context) {
         private const val KEY_SEND_PRIVACY_SIGNALS = "pref_send_privacy_signals"
         private const val KEY_HIDE_COOKIE_BANNERS = "pref_hide_cookie_banners"
         private const val KEY_DEFAULT_TEXT_ZOOM = "pref_default_text_zoom"
+        private const val KEY_TAB_UNLOAD_TIMEOUT_MINUTES = "pref_tab_unload_timeout_minutes"
+        private const val KEY_MAX_LIVE_TABS = "pref_max_live_tabs"
+        private const val KEY_UNLOAD_IN_BATTERY_SAVER = "pref_unload_in_battery_saver"
+
+        const val DEFAULT_TAB_UNLOAD_TIMEOUT_MINUTES = 60
+        const val DEFAULT_MAX_LIVE_TABS = 5
     }
 
     fun getTotalBlockedCount(): Long {
@@ -234,5 +240,34 @@ class BrowserPreferences(context: Context) {
 
     fun setDefaultTextZoom(zoomPercent: Int) {
         prefs.edit().putInt(KEY_DEFAULT_TEXT_ZOOM, zoomPercent.coerceIn(50, 200)).apply()
+    }
+
+    /**
+     * How long an inactive tab may stay live before its WebView is hibernated.
+     * 0 means "never unload on idle".
+     */
+    fun getTabUnloadTimeoutMinutes(): Int =
+        prefs.getInt(KEY_TAB_UNLOAD_TIMEOUT_MINUTES, DEFAULT_TAB_UNLOAD_TIMEOUT_MINUTES)
+            .coerceIn(0, 24 * 60)
+
+    fun setTabUnloadTimeoutMinutes(minutes: Int) {
+        prefs.edit()
+            .putInt(KEY_TAB_UNLOAD_TIMEOUT_MINUTES, minutes.coerceIn(0, 24 * 60))
+            .apply()
+    }
+
+    /** Maximum number of simultaneously live (non-hibernated) tabs. 0 means unlimited. */
+    fun getMaxLiveTabs(): Int =
+        prefs.getInt(KEY_MAX_LIVE_TABS, DEFAULT_MAX_LIVE_TABS).coerceIn(0, 32)
+
+    fun setMaxLiveTabs(maxLiveTabs: Int) {
+        prefs.edit().putInt(KEY_MAX_LIVE_TABS, maxLiveTabs.coerceIn(0, 32)).apply()
+    }
+
+    fun isUnloadInBatterySaverEnabled(): Boolean =
+        prefs.getBoolean(KEY_UNLOAD_IN_BATTERY_SAVER, true)
+
+    fun setUnloadInBatterySaverEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_UNLOAD_IN_BATTERY_SAVER, enabled).apply()
     }
 }

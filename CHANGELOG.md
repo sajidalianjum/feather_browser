@@ -8,6 +8,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **🔋 Battery Saver: Scoped Background Playback & Tab Hibernation**:
+  - **Background playback is now per-tab.** Only the tab that owns the audio session is kept visibly awake while hidden; every other tab stays genuinely hidden so Chromium throttles its timers, animations, compositor, and the injected media/ad-block polling instead of running them for every open tab. YouTube/background audio keeps working exactly as before.
+  - The media-session metadata poll (1.5 s), position ticker (1 s), and YouTube ad-block loop (500 ms) now skip work while a tab is hidden and not playing. Ad skipping continues normally while audio/video plays in the background.
+  - New **Settings → Performance & Battery** section: hibernate inactive tabs after 15 min / 30 min / 1 hour / 2 hours / no timeout, cap simultaneously live tabs at 3 / 5 / 8 / unlimited, and automatically use a 5-minute timeout + 3-tab limit while Android Battery Saver is on.
+  - Hibernation destroys only a tab's live WebView. Its address, title, favicon, order, and last scroll position survive, and the page reloads on selection. The active tab and the tab that owns audio are never hibernated.
+  - Restored sessions now start with only the previous active tab loaded; the remaining tabs hibernate until first opened.
+  - Page JavaScript timers pause when the whole browser is in the background with nothing playing, and resume on return or from a media-notification play command.
+  - Android memory-pressure callbacks (`onTrimMemory` / `onLowMemory`) hibernate background tabs before the system kills the process.
 - **🌐 Compact External Browser Mode**: links opened from other apps (Feather as default browser) now launch in a minimal custom-tabs-style activity with a top back arrow, address bar, reload/stop and an overflow menu — instead of the full browser with its dashboard, tab strip and bottom dock. The activity owns its own document task, so the toolbar arrow (or system Back at the start of page history) returns straight to the calling app; "Open in full browser" escalates to the regular UI. External pages use one ephemeral tab (no saved tab row, visits still recorded in History) and keep all existing privacy/ad-block/profile protections.
 - **📑 Compact Tab Strip**: favicon-sized tabs now ride directly above the address bar or bottom command dock and scroll horizontally, so switching pages no longer requires opening the full-screen tab manager. The strip hides and returns together with the browser bar while scrolling; the selected chip carries a one-tap close badge, long-pressing any chip opens the manager, and a pinned `+` opens a new tab. Links opened from a page are placed immediately after their source tab, and tab order is preserved across restarts (database migration v7 backfills existing tabs).
 - **🛡️ URL Tracking Sanitizer & Global Privacy Control (GPC)**:

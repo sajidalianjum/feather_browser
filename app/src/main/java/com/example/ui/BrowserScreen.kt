@@ -80,6 +80,10 @@ fun BrowserScreen(
     val sendPrivacySignals by viewModel.sendPrivacySignals.collectAsStateWithLifecycle()
     val hideCookieBanners by viewModel.hideCookieBanners.collectAsStateWithLifecycle()
     val pageTextZoom by viewModel.pageTextZoom.collectAsStateWithLifecycle()
+    val hibernatedTabIds by viewModel.hibernatedTabIds.collectAsStateWithLifecycle()
+    val tabUnloadTimeoutMinutes by viewModel.tabUnloadTimeoutMinutes.collectAsStateWithLifecycle()
+    val maxLiveTabs by viewModel.maxLiveTabs.collectAsStateWithLifecycle()
+    val unloadInBatterySaver by viewModel.unloadInBatterySaver.collectAsStateWithLifecycle()
     val canReopenClosedTab by viewModel.canReopenClosedTab.collectAsStateWithLifecycle()
     val pendingUnlockProfile by viewModel.pendingUnlockProfile.collectAsStateWithLifecycle()
     val activeMediaTabId by MediaSessionManager.activeMediaTabId.collectAsStateWithLifecycle()
@@ -127,6 +131,25 @@ fun BrowserScreen(
                 viewModel.refreshDownloadStates()
                 delay(1500)
             }
+        }
+    }
+
+    // Hibernate idle background tabs once a minute. On battery saver the ViewModel
+    // shortens the timeout and lowers the live-tab cap automatically.
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(60_000)
+            viewModel.evictIdleTabs()
+        }
+    }
+
+    // Android's own memory-pressure callbacks: free background WebViews before the
+    // system kills the process, so the tab rows survive and reload on demand.
+    LaunchedEffect(Unit) {
+        com.example.browser.MemoryPressureRelay.events.collect { level ->
+            viewModel.evictIdleTabs(
+                aggressive = level >= com.example.browser.MemoryPressureRelay.LEVEL_CRITICAL
+            )
         }
     }
 
@@ -512,10 +535,11 @@ fun BrowserScreen(
                     .padding(top = effectiveTopPadding, bottom = contentBottomPadding)
                     .background(MaterialTheme.colorScheme.background)
             ) {
-                // Retain all open tabs in memory with View.GONE when inactive so page state,
-                // video playback, and scroll positions are never lost or refreshed on tab switch.
+                // Tabs that have been hibernated keep their Room row and reload on selection;
+                // only the tabs that are active or recently used hold a live WebView.
                 for (tab in openTabs) {
                     val isActive = (tab.id == activeTabId && !isHome)
+                    val isHibernated = tab.id in hibernatedTabIds && tab.id != activeTabId
                     key(tab.id) {
                         Box(
                             modifier = Modifier
@@ -525,6 +549,16 @@ fun BrowserScreen(
                                     if (!isActive) Modifier.pointerInput(Unit) {} else Modifier
                                 )
                         ) {
+                            if (isHibernated) {
+                                // Cheap placeholder instead of a live WebView. It sits under
+                                // the active page and is replaced by the real view as soon as
+                                // the tab is selected (eviction never includes the active tab).
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .background(MaterialTheme.colorScheme.background)
+                                )
+                            } else {
                                 WebViewContainer(
                                     tabId = tab.id,
                                     initialUrl = tab.url,
@@ -552,7 +586,8 @@ fun BrowserScreen(
                                             focusManager.clearFocus(force = true)
                                         }
                                     }
-                            )
+                                )
+                            }
                         }
                     }
                 }
@@ -613,6 +648,7 @@ fun BrowserScreen(
                 onTogglePrivateMode = { viewModel.togglePrivateMode() },
                 canReopenClosedTab = canReopenClosedTab,
                 onReopenClosedTab = { viewModel.reopenLastClosedTab() },
+                hibernatedTabIds = hibernatedTabIds,
                 onDismiss = { viewModel.dismissSheet() },
                 modifier = Modifier.fillMaxSize()
             )
@@ -659,6 +695,12 @@ fun BrowserScreen(
                 onToggleHideCookieBanners = { viewModel.setHideCookieBanners(it) },
                 pageTextZoom = pageTextZoom,
                 onPageTextZoomChange = { viewModel.setPageTextZoom(it) },
+                tabUnloadTimeoutMinutes = tabUnloadTimeoutMinutes,
+                onTabUnloadTimeoutChange = { viewModel.setTabUnloadTimeoutMinutes(it) },
+                maxLiveTabs = maxLiveTabs,
+                onMaxLiveTabsChange = { viewModel.setMaxLiveTabs(it) },
+                unloadInBatterySaver = unloadInBatterySaver,
+                onToggleUnloadInBatterySaver = { viewModel.setUnloadInBatterySaver(it) },
                 onOpenRepository = {
                     val repoUrl = "https://github.com/aanneion/feather_browser"
                     viewModel.dismissSheet()

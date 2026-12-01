@@ -373,27 +373,56 @@ object FingerprintScriptGenerator {
                 // makes ordinary foreground tabs report as visible while hidden.
                 if (featherIncludeBg && !window.__feather_bg_play_active) {
                     window.__feather_bg_play_active = true;
+                    if (typeof window.__feather_bg_active === 'undefined') window.__feather_bg_active = true;
+                    const featherBgLive = function() { return window.__feather_bg_active !== false; };
+                    let _fDocHiddenDesc = null;
+                    let _fDocVisDesc = null;
+                    let _fOrigHasFocus = null;
+                    try { _fDocHiddenDesc = Object.getOwnPropertyDescriptor(Document.prototype, 'hidden'); } catch(e) {}
+                    try { _fDocVisDesc = Object.getOwnPropertyDescriptor(Document.prototype, 'visibilityState'); } catch(e) {}
+                    try { _fOrigHasFocus = Document.prototype.hasFocus; } catch(e) {}
 
                     // -----------------------------------------------------------------------------
                     // 1. Spoof the Page Visibility API so media sites report visible and focused
+                    //    while this tab owns background playback. The native side flips
+                    //    __feather_bg_active off for every other hidden tab so Chromium can
+                    //    throttle it normally.
                     // -----------------------------------------------------------------------------
                     ['hidden', 'webkitHidden'].forEach(function(prop) {
                     try {
-                        Object.defineProperty(document, prop, { get: function() { return false; }, configurable: true, enumerable: true });
-                        Object.defineProperty(Document.prototype, prop, { get: function() { return false; }, configurable: true, enumerable: true });
+                        Object.defineProperty(document, prop, { get: function() {
+                            if (!featherBgLive() && _fDocHiddenDesc && _fDocHiddenDesc.get) return _fDocHiddenDesc.get.call(this);
+                            return false;
+                        }, configurable: true, enumerable: true });
+                        Object.defineProperty(Document.prototype, prop, { get: function() {
+                            if (!featherBgLive() && _fDocHiddenDesc && _fDocHiddenDesc.get) return _fDocHiddenDesc.get.call(this);
+                            return false;
+                        }, configurable: true, enumerable: true });
                     } catch(e) {}
                 });
 
                 ['visibilityState', 'webkitVisibilityState'].forEach(function(prop) {
                     try {
-                        Object.defineProperty(document, prop, { get: function() { return 'visible'; }, configurable: true, enumerable: true });
-                        Object.defineProperty(Document.prototype, prop, { get: function() { return 'visible'; }, configurable: true, enumerable: true });
+                        Object.defineProperty(document, prop, { get: function() {
+                            if (!featherBgLive() && _fDocVisDesc && _fDocVisDesc.get) return _fDocVisDesc.get.call(this);
+                            return 'visible';
+                        }, configurable: true, enumerable: true });
+                        Object.defineProperty(Document.prototype, prop, { get: function() {
+                            if (!featherBgLive() && _fDocVisDesc && _fDocVisDesc.get) return _fDocVisDesc.get.call(this);
+                            return 'visible';
+                        }, configurable: true, enumerable: true });
                     } catch(e) {}
                 });
 
                 try {
-                    document.hasFocus = function() { return true; };
-                    Document.prototype.hasFocus = function() { return true; };
+                    document.hasFocus = function() {
+                        if (!featherBgLive() && _fOrigHasFocus) return _fOrigHasFocus.call(document);
+                        return true;
+                    };
+                    Document.prototype.hasFocus = function() {
+                        if (!featherBgLive() && _fOrigHasFocus) return _fOrigHasFocus.call(this);
+                        return true;
+                    };
                 } catch(e) {}
 
                 // Suppress visibility change events from reaching YouTube/media players
@@ -401,13 +430,14 @@ object FingerprintScriptGenerator {
                     const origAddEventListener = EventTarget.prototype.addEventListener;
                     EventTarget.prototype.addEventListener = function(type, listener, options) {
                         if (type === 'visibilitychange' || type === 'webkitvisibilitychange') {
+                            if (!featherBgLive()) return origAddEventListener.apply(this, arguments);
                             return;
                         }
                         return origAddEventListener.apply(this, arguments);
                     };
                     ['visibilitychange', 'webkitvisibilitychange'].forEach(function(evt) {
-                        window.addEventListener(evt, function(e) { e.stopImmediatePropagation(); }, true);
-                        document.addEventListener(evt, function(e) { e.stopImmediatePropagation(); }, true);
+                        window.addEventListener(evt, function(e) { if (featherBgLive()) e.stopImmediatePropagation(); }, true);
+                        document.addEventListener(evt, function(e) { if (featherBgLive()) e.stopImmediatePropagation(); }, true);
                     });
                 } catch(e) {}
 
@@ -420,6 +450,7 @@ object FingerprintScriptGenerator {
                         window.IntersectionObserver = function(callback, options) {
                             const wrappedCallback = function(entries, obs) {
                                 try {
+                                    if (!featherBgLive()) return callback(entries, obs);
                                     const modified = entries.map(function(entry) {
                                         const target = entry.target;
                                         if (target && (target.tagName === 'VIDEO' || target.id === 'player' || (target.className && typeof target.className === 'string' && (target.className.indexOf('player') !== -1 || target.className.indexOf('video') !== -1)))) {
@@ -1057,6 +1088,10 @@ object FingerprintScriptGenerator {
 
                 const monitorMedia = function() {
                     try {
+                        // Hidden, non-playing media tabs do not need a 1.5 s DOM poll. The
+                        // shim only keeps document.hidden false while this tab owns
+                        // background audio, so playback polling still runs there.
+                        if (document.hidden) return;
                         if (isAdActive()) {
                             lastAdActive = true;
                             return;
@@ -1102,7 +1137,10 @@ object FingerprintScriptGenerator {
                     window.__feather_media_interval = setInterval(monitorMedia, 1500);
                 }
                 if (!window.__feather_media_position_interval) {
-                    window.__feather_media_position_interval = setInterval(function() { publishPosition(false); }, 1000);
+                    window.__feather_media_position_interval = setInterval(function() {
+                        if (document.hidden) return;
+                        publishPosition(false);
+                    }, 1000);
                 }
                 window.addEventListener('popstate', scheduleTrackChecks);
                 window.addEventListener('yt-navigate-finish', scheduleTrackChecks);
@@ -1126,6 +1164,20 @@ object FingerprintScriptGenerator {
      */
     fun generateBackgroundPlayShimScript(): String =
         generateBackgroundPlayScript(includeBackgroundPlay = true, includeMediaSession = false)
+
+    /**
+     * Toggles the already-installed visibility shim without reloading the page. The native
+     * side keeps this true only for the tab that owns the audio session, so every other
+     * hidden media tab reports real visibility and gets throttled by Chromium.
+     */
+    fun generateBackgroundPlayActiveScript(enabled: Boolean): String {
+        val value = if (enabled) "true" else "false"
+        return """
+        (function() {
+            try { window.__feather_bg_active = $value; } catch(e) {}
+        })();
+        """.trimIndent()
+    }
 
     /**
      * Injects W3C Global Privacy Control (`navigator.globalPrivacyControl = true`) and

@@ -69,6 +69,12 @@ fun SettingsScreen(
     onToggleHideCookieBanners: (Boolean) -> Unit = {},
     pageTextZoom: Int = 100,
     onPageTextZoomChange: (Int) -> Unit = {},
+    tabUnloadTimeoutMinutes: Int = 60,
+    onTabUnloadTimeoutChange: (Int) -> Unit = {},
+    maxLiveTabs: Int = 5,
+    onMaxLiveTabsChange: (Int) -> Unit = {},
+    unloadInBatterySaver: Boolean = true,
+    onToggleUnloadInBatterySaver: (Boolean) -> Unit = {},
     onOpenRepository: () -> Unit = {},
     onOpenClearData: () -> Unit,
     onDismiss: () -> Unit,
@@ -525,6 +531,120 @@ fun SettingsScreen(
                 }
             }
 
+            // Section: PERFORMANCE & BATTERY
+            item(key = "battery_section") {
+                GlassySettingsCard(
+                    title = "PERFORMANCE & BATTERY",
+                    icon = Icons.Default.BatteryStd
+                ) {
+                    Text(
+                        text = "Hibernate Inactive Tabs",
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = "Release the WebView of tabs you are not using. The tab keeps its address and title, and reloads when you tap it again. The active tab and the tab playing audio are never hibernated.",
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        listOf(15 to "15 min", 30 to "30 min", 60 to "1 hour").forEach { (minutes, label) ->
+                            BatteryChoiceChip(
+                                label = label,
+                                selected = tabUnloadTimeoutMinutes == minutes,
+                                onClick = { onTabUnloadTimeoutChange(minutes) },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        listOf(120 to "2 hours", 0 to "No timeout").forEach { (minutes, label) ->
+                            BatteryChoiceChip(
+                                label = label,
+                                selected = tabUnloadTimeoutMinutes == minutes,
+                                onClick = { onTabUnloadTimeoutChange(minutes) },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+
+                    HorizontalDivider(
+                        modifier = Modifier.padding(vertical = 12.dp),
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f)
+                    )
+
+                    Text(
+                        text = "Maximum Live Tabs",
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = "Keep only this many tabs loaded at once. Older background tabs hibernate first.",
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        listOf(3 to "3", 5 to "5", 8 to "8", 0 to "Unlimited").forEach { (count, label) ->
+                            BatteryChoiceChip(
+                                label = label,
+                                selected = maxLiveTabs == count,
+                                onClick = { onMaxLiveTabsChange(count) },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = "Choose No timeout and Unlimited to keep every tab loaded.",
+                        fontSize = 11.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+
+                    HorizontalDivider(
+                        modifier = Modifier.padding(vertical = 12.dp),
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f)
+                    )
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Hibernate Sooner in Battery Saver",
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = "When Android Battery Saver is on, use a 5-minute timeout and a 3-tab live limit",
+                                fontSize = 11.5.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(
+                            checked = unloadInBatterySaver,
+                            onCheckedChange = onToggleUnloadInBatterySaver
+                        )
+                    }
+                }
+            }
+
             // Section: DOWNLOADS & EXTERNAL TOOLS
             item(key = "downloads_section") {
                 GlassySettingsCard(
@@ -895,6 +1015,38 @@ fun SettingsScreen(
             }
         }
     }
+}
+
+/**
+ * Compact single-choice chip used by the performance/battery settings.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun BatteryChoiceChip(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    FilterChip(
+        selected = selected,
+        onClick = onClick,
+        shape = RoundedCornerShape(10.dp),
+        label = {
+            Box(
+                modifier = Modifier.fillMaxWidth(),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = label,
+                    fontSize = 12.sp,
+                    maxLines = 1,
+                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal
+                )
+            }
+        },
+        modifier = modifier
+    )
 }
 
 /**
