@@ -37,7 +37,7 @@ class BrowserPreferences(context: Context) {
         private const val KEY_MAX_LIVE_TABS = "pref_max_live_tabs"
         private const val KEY_UNLOAD_IN_BATTERY_SAVER = "pref_unload_in_battery_saver"
 
-        const val DEFAULT_TAB_UNLOAD_TIMEOUT_MINUTES = 60
+        const val DEFAULT_TAB_UNLOAD_TIMEOUT_MINUTES = 30
         const val DEFAULT_MAX_LIVE_TABS = 5
     }
 

@@ -69,7 +69,7 @@ fun SettingsScreen(
     onToggleHideCookieBanners: (Boolean) -> Unit = {},
     pageTextZoom: Int = 100,
     onPageTextZoomChange: (Int) -> Unit = {},
-    tabUnloadTimeoutMinutes: Int = 60,
+    tabUnloadTimeoutMinutes: Int = 30,
     onTabUnloadTimeoutChange: (Int) -> Unit = {},
     maxLiveTabs: Int = 5,
     onMaxLiveTabsChange: (Int) -> Unit = {},
