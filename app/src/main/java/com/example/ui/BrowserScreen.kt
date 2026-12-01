@@ -135,7 +135,11 @@ fun BrowserScreen(
     }
 
     // Hibernate idle background tabs once a minute. On battery saver the ViewModel
-    // shortens the timeout and lowers the live-tab cap automatically.
+    // shortens the timeout and lowers the live-tab cap automatically. This keeps ticking
+    // while the browser is in the background on purpose: eviction releases the WebView
+    // natively (see BrowserViewModel.releaseHibernatedWebViews), so the memory is returned
+    // even though Compose is not recomposing. Only the placeholder rendering waits for the
+    // user to come back.
     LaunchedEffect(Unit) {
         while (true) {
             delay(60_000)
@@ -145,7 +149,8 @@ fun BrowserScreen(
     }
 
     // Android's own memory-pressure callbacks: free background WebViews before the
-    // system kills the process, so the tab rows survive and reload on demand.
+    // system kills the process, so the tab rows survive and reload on demand. Like the
+    // periodic tick, this works while the process is backgrounded.
     LaunchedEffect(Unit) {
         com.example.browser.MemoryPressureRelay.events.collect { level ->
             runCatching {

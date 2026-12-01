@@ -559,6 +559,30 @@ class BrowserViewModel @JvmOverloads constructor(
 
         if (toHibernate.isNotEmpty()) {
             _hibernatedTabIds.update { it + toHibernate }
+            releaseHibernatedWebViews(toHibernate)
+        }
+    }
+
+    /**
+     * Releases the renderer of each newly hibernated tab right away instead of waiting for
+     * the composition to swap in the hibernation placeholder.
+     *
+     * While the browser is in the background Compose pauses recomposition (and
+     * `collectAsStateWithLifecycle`, which feeds [hibernatedTabIds]), so the placeholder —
+     * and with it the WebView teardown — would only be rendered after the user returns. The
+     * renderers this eviction was supposed to reclaim would stay alive exactly during the
+     * memory pressure (`onTrimMemory` / `onLowMemory`) that requested the eviction. The
+     * composition still renders the placeholder later; its teardown is idempotent.
+     */
+    private fun releaseHibernatedWebViews(tabIds: Set<String>) {
+        val onMainThread = android.os.Looper.myLooper() == android.os.Looper.getMainLooper()
+        tabIds.forEach { tabId ->
+            if (tabId == _activeTabId.value) return@forEach
+            val view = MediaSessionManager.webViewFor(tabId) ?: return@forEach
+            // Remember where the reader was before the page is thrown away, so the
+            // composition's late onDispose cannot report a torn-down view's stale offset.
+            if (onMainThread) saveTabScrollPosition(tabId, view.scrollY)
+            MediaSessionManager.releaseWebViewForHibernation(tabId)
         }
     }
 

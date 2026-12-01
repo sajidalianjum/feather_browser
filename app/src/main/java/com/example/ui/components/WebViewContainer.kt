@@ -166,6 +166,8 @@ class PersistentWebView(context: Context) : WebView(context), BackgroundPlayback
         set(value) {
             val wasAllowed = field
             field = value
+            // Replaying visibility on a torn-down WebView is invalid.
+            if (released) return
             if (!wasAllowed && value) {
                 // Re-assert the faked visibility immediately. Compose may not call
                 // setVisibility() with a new value when a hidden tab starts playing, so
@@ -182,19 +184,31 @@ class PersistentWebView(context: Context) : WebView(context), BackgroundPlayback
             }
         }
 
-    private var isReleased = false
+    private var released = false
+
+    override val isReleased: Boolean get() = released
 
     /** True while a hard reload is in flight; the cache mode is restored when it finishes. */
     var isHardReloading: Boolean = false
 
     /**
+     * Tab hibernation teardown. Called by the composition when it can recompose, and by
+     * [com.example.media.MediaSessionManager.releaseWebViewForHibernation] when the browser
+     * is in the background (Compose does not recompose below STARTED).
+     */
+    override fun releaseForHibernation() {
+        destroySafely()
+    }
+
+    /**
      * Idempotent teardown for WebView recreation flows (browser theme flip / renderer crash
-     * recreation / tab close). Several flows may race to destroy the same instance, e.g. the
-     * AndroidView onRelease firing after the tab-close cleanup, so a second call is a no-op.
+     * recreation / tab close / hibernation). Several flows may race to destroy the same
+     * instance, e.g. the AndroidView onRelease firing after the tab-close cleanup, so a
+     * second call is a no-op.
      */
     fun destroySafely() {
-        if (isReleased) return
-        isReleased = true
+        if (released) return
+        released = true
         try {
             stopLoading()
             (parent as? ViewGroup)?.removeView(this)
@@ -298,6 +312,7 @@ class PersistentWebView(context: Context) : WebView(context), BackgroundPlayback
 
     override fun onVisibilityChanged(changedView: View, visibility: Int) {
         try {
+            if (released) return
             // Always remember the real value so the spoof can be turned back on later
             // (e.g. playback resumes from the lock screen) without waiting for another
             // visibility callback.
@@ -312,6 +327,7 @@ class PersistentWebView(context: Context) : WebView(context), BackgroundPlayback
 
     override fun onWindowVisibilityChanged(visibility: Int) {
         try {
+            if (released) return
             lastRealWindowVisibility = visibility
             if (allowBackgroundPlayback) {
                 super.onWindowVisibilityChanged(View.VISIBLE)
@@ -322,6 +338,7 @@ class PersistentWebView(context: Context) : WebView(context), BackgroundPlayback
     }
 
     override fun onSizeChanged(w: Int, h: Int, ow: Int, oh: Int) {
+        if (released) return
         if (allowBackgroundPlayback && w <= 0 && h <= 0 && ow > 0 && oh > 0) {
             return
         }
@@ -589,6 +606,10 @@ fun WebViewContainer(
     LaunchedEffect(tabId, webViewRef) {
         val webView = webViewRef ?: return@LaunchedEffect
         actions.collect { action ->
+            // A tab hibernated while the app was in the background has already been torn
+            // down natively (the composition catches up when it resumes), so a queued
+            // action must not touch the dead WebView.
+            if ((webView as? PersistentWebView)?.isReleased == true) return@collect
             if (action.targetTabId != null && action.targetTabId != tabId) {
                 return@collect
             }
@@ -876,7 +897,13 @@ fun WebViewContainer(
                 uploadMessageCallback?.onReceiveValue(null)
                 uploadMessageCallback = null
                 if (viewModel.hibernatedTabIds.value.contains(tabId)) {
-                    viewModel.saveTabScrollPosition(tabId, webViewRef?.scrollY ?: 0)
+                    // The offset is normally saved when the tab is hibernated (see
+                    // BrowserViewModel.releaseHibernatedWebViews); only a still-live
+                    // WebView has to be read here.
+                    val disposedView = webViewRef
+                    if ((disposedView as? PersistentWebView)?.isReleased != true) {
+                        viewModel.saveTabScrollPosition(tabId, disposedView?.scrollY ?: 0)
+                    }
                 }
                 if (MediaSessionManager.activeMediaTabId.value == tabId) {
                     MediaSessionManager.onMediaEnded(context.applicationContext, tabId)
@@ -1746,6 +1773,11 @@ fun WebViewContainer(
                     }
                 },
                 update = { webView ->
+                    // A tab hibernated in the background is released natively (see
+                    // MediaSessionManager.releaseWebViewForHibernation); this composition
+                    // instance is about to be replaced by the hibernation placeholder and
+                    // must not touch the dead WebView.
+                    if ((webView as? PersistentWebView)?.isReleased == true) return@AndroidView
                     webViewRef = webView
                     if (webView is PersistentWebView) {
                         // Toggle the visibility spoof before applying the real visibility so

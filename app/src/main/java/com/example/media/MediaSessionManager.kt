@@ -85,6 +85,8 @@ object MediaSessionManager {
     // Strong/weak registry of WebViews per tabId so background commands can be directly dispatched
     private val webViewRegistry = java.util.concurrent.ConcurrentHashMap<String, java.lang.ref.WeakReference<android.webkit.WebView>>()
 
+    private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
+
     @Volatile
     private var isServiceActive = false
 
@@ -119,7 +121,10 @@ object MediaSessionManager {
     private fun applyPlaybackOwnershipTo(view: android.webkit.WebView, allowed: Boolean) {
         view.post {
             try {
-                (view as? BackgroundPlaybackHost)?.allowBackgroundPlayback = allowed
+                val host = view as? BackgroundPlaybackHost
+                // The tab may have been hibernated between the post and this run.
+                if (host?.isReleased == true) return@post
+                host?.allowBackgroundPlayback = allowed
                 view.evaluateJavascript(
                     "(function(){try{window.__feather_bg_active=$allowed;}catch(e){}})();",
                     null
@@ -131,6 +136,43 @@ object MediaSessionManager {
     /** Any currently registered WebView, used to drive process-wide WebView state. */
     fun anyLiveWebView(): android.webkit.WebView? =
         webViewRegistry.values.asSequence().mapNotNull { it.get() }.firstOrNull()
+
+    /** The live WebView registered for [tabId], if it still exists. */
+    fun webViewFor(tabId: String): android.webkit.WebView? = webViewRegistry[tabId]?.get()
+
+    /**
+     * Tears down the WebView of a tab that was just hibernated.
+     *
+     * Compose cannot do this on its own while the browser is in the background: the
+     * recomposer and `collectAsStateWithLifecycle` both stop below STARTED, so the
+     * hibernation placeholder — and with it the WebView teardown — would only be rendered
+     * after the user comes back. The renderer and its memory would therefore survive
+     * exactly the memory pressure (`onTrimMemory` / `onLowMemory`) that triggered the
+     * eviction. Releasing here keeps the native layer in sync immediately; the
+     * composition's own teardown is idempotent for when it catches up.
+     */
+    fun releaseWebViewForHibernation(tabId: String) {
+        // Never tear down the tab that is producing audio.
+        if (tabId == _playbackOwnerTabId.value) return
+        val view = webViewRegistry[tabId]?.get() ?: return
+        // Only views that know how to tear themselves down are released; anything else is
+        // left to the composition.
+        val host = view as? BackgroundPlaybackHost ?: return
+        webViewRegistry.remove(tabId)
+        runOnMainThread {
+            try {
+                host.releaseForHibernation()
+            } catch (e: Throwable) { }
+        }
+    }
+
+    private fun runOnMainThread(block: () -> Unit) {
+        if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
+            block()
+        } else {
+            mainHandler.post(block)
+        }
+    }
 
     fun updateMetadata(
         context: Context,

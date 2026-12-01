@@ -7,4 +7,14 @@ package com.example.media
  */
 interface BackgroundPlaybackHost {
     var allowBackgroundPlayback: Boolean
+
+    /** True once the WebView was torn down; the instance must not be touched afterwards. */
+    val isReleased: Boolean
+
+    /**
+     * Releases this WebView's renderer for tab hibernation. Idempotent, must be called on
+     * the main thread. Used both by the composition and by
+     * [MediaSessionManager.releaseWebViewForHibernation].
+     */
+    fun releaseForHibernation()
 }
