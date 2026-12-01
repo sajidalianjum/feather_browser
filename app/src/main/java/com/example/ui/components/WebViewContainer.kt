@@ -1510,7 +1510,12 @@ fun WebViewContainer(
                                         !url.startsWith("https://", ignoreCase = true)
                                     ) return
                                     opened = true
-                                    viewModel.openLinkInNewTab(url, openInBackground = false, isPrivate = isPrivate)
+                                    viewModel.openLinkInNewTab(
+                                        url,
+                                        openInBackground = false,
+                                        isPrivate = isPrivate,
+                                        openerTabId = tabId
+                                    )
                                     try {
                                         popup.stopLoading()
                                         popup.destroy()

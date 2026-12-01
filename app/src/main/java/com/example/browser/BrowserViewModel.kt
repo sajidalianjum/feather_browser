@@ -111,6 +111,17 @@ class BrowserViewModel @JvmOverloads constructor(
     private val _activeTabId = MutableStateFlow<String>("")
     val activeTabId: StateFlow<String> = _activeTabId.asStateFlow()
 
+    // Session-only record of tabs opened from another tab (target=_blank links,
+    // window.open windows and "open in new tab"). Their opener is kept so Android
+    // Back at the start of history closes the tab and returns to the source page
+    // instead of navigating the tab to the new-tab dashboard.
+    private val _tabOpeners = MutableStateFlow<Map<String, String>>(emptyMap())
+
+    /** True when Back on the active tab closes it and returns to the tab that opened it. */
+    val activeTabOpenedFromAnother: StateFlow<Boolean> = combine(_activeTabId, _tabOpeners) { tabId, openers ->
+        tabId.isNotBlank() && openers.containsKey(tabId)
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, false)
+
     // Active Tab Runtime State (url, title, progress, etc.)
     private val _activeTabState = MutableStateFlow<ActiveTabState?>(null)
     val activeTabState: StateFlow<ActiveTabState?> = _activeTabState.asStateFlow()
@@ -220,7 +231,8 @@ class BrowserViewModel @JvmOverloads constructor(
     fun openLinkInNewTab(
         url: String,
         openInBackground: Boolean = false,
-        isPrivate: Boolean = _isPrivateMode.value
+        isPrivate: Boolean = _isPrivateMode.value,
+        openerTabId: String? = null
     ) {
         val cleanedUrl = UrlSanitizer.sanitize(url, stripTrackingParams.value)
         val secureUrl = UrlUtils.applyHttpsMode(cleanedUrl, httpsMode.value)
@@ -234,7 +246,9 @@ class BrowserViewModel @JvmOverloads constructor(
             val tabId = UUID.randomUUID().toString()
             val targetProfileId = if (isPrivate) "private_session" else _currentProfileId.value
             val siblings = if (isPrivate) privateTabs.value else _normalTabs.value
-            val anchorId = _activeTabId.value.takeIf { id -> siblings.any { it.id == id } }.orEmpty()
+            val anchorId = (openerTabId ?: _activeTabId.value)
+                .takeIf { id -> siblings.any { it.id == id } }
+                .orEmpty()
             val newTab = BrowserTab(
                 id = tabId,
                 profileId = targetProfileId,
@@ -243,6 +257,9 @@ class BrowserViewModel @JvmOverloads constructor(
                 isPrivate = isPrivate,
                 sortOrder = allocateSortOrderAfter(siblings, anchorId)
             )
+            if (anchorId.isNotBlank()) {
+                _tabOpeners.update { it + (tabId to anchorId) }
+            }
             repository.saveTab(newTab)
             if (httpsMode.value == HttpsMode.PREFER_HTTPS &&
                 cleanedUrl.startsWith("http://", ignoreCase = true) &&
@@ -1110,7 +1127,7 @@ class BrowserViewModel @JvmOverloads constructor(
         }
     }
 
-    fun closeTab(tabId: String) {
+    fun closeTab(tabId: String, selectTabId: String? = null) {
         viewModelScope.launch {
             val allTabs = currentTabs.value
             val closedIndex = allTabs.indexOfFirst { it.id == tabId }
@@ -1130,6 +1147,7 @@ class BrowserViewModel @JvmOverloads constructor(
                 pushClosedTabForUndo(liveTab)
             }
             repository.deleteTab(tabId)
+            _tabOpeners.update { it - tabId }
             _hibernatedTabIds.update { it - tabId }
             tabLastActiveAt.remove(tabId)
             tabScrollPositions.remove(tabId)
@@ -1146,9 +1164,12 @@ class BrowserViewModel @JvmOverloads constructor(
             val remaining = allTabs.filter { it.id != tabId }
             if (remaining.isNotEmpty()) {
                 if (_activeTabId.value == tabId) {
+                    // Back-closing a popup tab returns to the page that opened it when
+                    // that tab is still open; otherwise fall back to the neighbour.
+                    val preferred = selectTabId?.let { id -> remaining.firstOrNull { it.id == id } }
                     val nextIndex = (if (closedIndex >= 0) closedIndex else 0)
                         .coerceAtMost(remaining.size - 1)
-                    selectTab(remaining[nextIndex].id, autoDismiss = false)
+                    selectTab((preferred ?: remaining[nextIndex]).id, autoDismiss = false)
                 }
             } else {
                 _activeTabId.value = ""
@@ -1157,8 +1178,24 @@ class BrowserViewModel @JvmOverloads constructor(
         }
     }
 
+    /**
+     * Android Back / toolbar Back at the very start of a tab's history. A tab opened
+     * from another tab (target=_blank link, window.open, "open in new tab") closes and
+     * returns to its opener, like other mobile browsers, instead of navigating the tab
+     * to the new-tab dashboard. Returns false when the active tab has no opener, so the
+     * caller can fall back to its normal Back behaviour.
+     */
+    fun closeActiveTabIfOpenedFromAnother(): Boolean {
+        val tabId = _activeTabId.value
+        if (tabId.isBlank()) return false
+        val openerId = _tabOpeners.value[tabId] ?: return false
+        closeTab(tabId, selectTabId = openerId)
+        return true
+    }
+
     fun closeAllTabs() {
         viewModelScope.launch {
+            val clearedTabIds = currentTabs.value.map { it.id }
             if (!_isPrivateMode.value) {
                 currentTabs.value.forEach(::pushClosedTabForUndo)
             }
@@ -1167,6 +1204,7 @@ class BrowserViewModel @JvmOverloads constructor(
             } catch (e: Throwable) { }
             val profileId = if (_isPrivateMode.value) "private_session" else _currentProfileId.value
             repository.clearTabsForProfile(profileId, _isPrivateMode.value)
+            _tabOpeners.update { it - clearedTabIds.toSet() }
             _hibernatedTabIds.value = emptySet()
             tabLastActiveAt.clear()
             tabScrollPositions.clear()

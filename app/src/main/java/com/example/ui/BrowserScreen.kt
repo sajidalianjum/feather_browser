@@ -40,6 +40,7 @@ fun BrowserScreen(
     modifier: Modifier = Modifier
 ) {
     val activeTabState by viewModel.activeTabState.collectAsStateWithLifecycle()
+    val activeTabOpenedFromAnother by viewModel.activeTabOpenedFromAnother.collectAsStateWithLifecycle()
     val currentProfile by viewModel.currentProfile.collectAsStateWithLifecycle()
     val isPrivateMode by viewModel.isPrivateMode.collectAsStateWithLifecycle()
     val profiles by viewModel.profiles.collectAsStateWithLifecycle()
@@ -208,6 +209,14 @@ fun BrowserScreen(
         viewModel.openSheet(ActiveSheet.TABS)
     }
 
+    // Chrome-style Back: a tab opened from another tab closes on Back once its
+    // history is exhausted, returning to the page that opened it.
+    val onBackPressed: () -> Unit = {
+        if (activeTabState?.canGoBack == true) viewModel.goBack()
+        else viewModel.closeActiveTabIfOpenedFromAnother()
+    }
+    val canGoBackOrCloseOpenedTab = activeTabState?.canGoBack == true || activeTabOpenedFromAnother
+
     LaunchedEffect(activeSheet) {
         if (activeSheet != ActiveSheet.NONE) {
             dismissAddressBar()
@@ -230,6 +239,9 @@ fun BrowserScreen(
                 viewModel.closeFindInPage()
             } else if (activeTabState?.canGoBack == true) {
                 viewModel.goBack()
+            } else if (viewModel.closeActiveTabIfOpenedFromAnother()) {
+                // Back closed a tab that was opened from another tab (target=_blank,
+                // window.open, "open in new tab") and activated its opener.
             } else if (!isHome) {
                 viewModel.goHome()
             } else {
@@ -402,12 +414,12 @@ fun BrowserScreen(
                                 currentProfile = currentProfile,
                                 isPrivateMode = isPrivateMode,
                                 tabCount = currentTabs.size,
-                                canGoBack = activeTabState?.canGoBack == true,
+                                canGoBack = canGoBackOrCloseOpenedTab,
                                 canGoForward = activeTabState?.canGoForward == true,
                                 isBookmarked = isBookmarked,
                                 searchEngine = searchEngine,
                                 isEditingExternally = isAddressBarEditing,
-                                onGoBack = { viewModel.goBack() },
+                                onGoBack = onBackPressed,
                                 onGoForward = { viewModel.goForward() },
                                 onGoHome = { dismissAddressBar(); viewModel.goHome() },
                                 onOpenTabs = { dismissAddressBar(); viewModel.openSheet(ActiveSheet.TABS) },
@@ -436,12 +448,12 @@ fun BrowserScreen(
                         }
                     } else {
                         BrowserBottomBar(
-                            canGoBack = activeTabState?.canGoBack == true,
+                            canGoBack = canGoBackOrCloseOpenedTab,
                             canGoForward = activeTabState?.canGoForward == true,
                             tabCount = currentTabs.size,
                             isPrivateMode = isPrivateMode,
                             currentProfile = currentProfile,
-                            onGoBack = { viewModel.goBack() },
+                            onGoBack = onBackPressed,
                             onGoForward = { viewModel.goForward() },
                             onGoHome = { dismissAddressBar(); viewModel.goHome() },
                             onOpenTabs = { dismissAddressBar(); viewModel.openSheet(ActiveSheet.TABS) },

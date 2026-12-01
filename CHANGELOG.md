@@ -41,6 +41,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - **Audible tab indicator**: the tab manager marks the tab that is currently playing media, so background audio can be traced at a glance.
 
 ### Fixed
+- **↩️ Back Closes Links Opened in a New Window/Tab**:
+  - Links that open in a new window (`target="_blank"`, `window.open`, "Open in new tab") now remember the page they came from. Pressing Android Back — or the in-app Back arrow — at the start of that tab's history closes it and returns to the original page instead of dumping the user on the new-tab dashboard. Nested popups unwind one tab per press, and a tab whose opener was already closed still closes and selects a neighbouring tab.
 - **⌨️ Web Pages Now Resize Above the Software Keyboard**:
   - Root cause: the activity is edge-to-edge (`enableEdgeToEdge`), which makes `android:windowSoftInputMode="adjustResize"` inert, and the WebView container was padded only by the status bar, navigation bar and toolbar — `WindowInsets.ime` was never applied to the page area, so page content (chat composers, form fields, bottom-pinned bars) stayed behind the keyboard.
   - The page area now ends at the top of the IME while the keyboard belongs to in-page content, so the WebView is genuinely resized and Chromium reflows the page. Editing the address bar still lifts the command dock without resizing the page.

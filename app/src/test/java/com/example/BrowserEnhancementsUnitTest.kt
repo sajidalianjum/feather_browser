@@ -266,4 +266,78 @@ class BrowserEnhancementsUnitTest {
         shadowOf(Looper.getMainLooper()).idle()
         assertEquals(secondTabId, vm.activeTabId.value)
     }
+
+    @Test
+    fun backClosesTabOpenedFromAnotherTabAndReturnsToOpener() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        resetTabs(app)
+        val vm = BrowserViewModel(app)
+        shadowOf(Looper.getMainLooper()).idle()
+
+        vm.navigateTo("https://opener.example.com")
+        idleUntil { vm.normalTabs.value.any { it.url == "https://opener.example.com" } }
+        val openerId = vm.activeTabId.value
+        assertFalse(vm.activeTabOpenedFromAnother.value)
+
+        vm.openLinkInNewTab("https://popup.example.com")
+        idleUntil { vm.activeTabId.value != openerId }
+        val popupId = vm.activeTabId.value
+        assertNotEquals(openerId, popupId)
+        idleUntil { vm.normalTabs.value.any { it.id == popupId } }
+        assertTrue(vm.activeTabOpenedFromAnother.value)
+
+        assertTrue(vm.closeActiveTabIfOpenedFromAnother())
+        idleUntil { vm.activeTabId.value == openerId }
+        assertEquals(openerId, vm.activeTabId.value)
+        idleUntil { vm.normalTabs.value.none { it.id == popupId } }
+        assertFalse(vm.normalTabs.value.any { it.id == popupId })
+        assertFalse(vm.activeTabOpenedFromAnother.value)
+    }
+
+    @Test
+    fun backDoesNotCloseUserCreatedTab() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        resetTabs(app)
+        val vm = BrowserViewModel(app)
+        shadowOf(Looper.getMainLooper()).idle()
+
+        vm.createNewTab("https://plain.example.com")
+        idleUntil { vm.activeTabState.value?.url == "https://plain.example.com" }
+
+        assertFalse(vm.activeTabOpenedFromAnother.value)
+        assertFalse(vm.closeActiveTabIfOpenedFromAnother())
+        assertEquals("https://plain.example.com", vm.activeTabState.value?.url)
+    }
+
+    @Test
+    fun nestedPopupTabsUnwindOneLevelPerBackPress() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        resetTabs(app)
+        val vm = BrowserViewModel(app)
+        shadowOf(Looper.getMainLooper()).idle()
+
+        vm.navigateTo("https://outer.example.com")
+        idleUntil { vm.normalTabs.value.any { it.url == "https://outer.example.com" } }
+        val outerId = vm.activeTabId.value
+
+        vm.openLinkInNewTab("https://middle.example.com")
+        idleUntil { vm.activeTabId.value != outerId }
+        val middleId = vm.activeTabId.value
+        idleUntil { vm.normalTabs.value.any { it.id == middleId } }
+
+        vm.openLinkInNewTab("https://inner.example.com")
+        idleUntil { vm.activeTabId.value != middleId }
+        val innerId = vm.activeTabId.value
+        idleUntil { vm.normalTabs.value.any { it.id == innerId } }
+
+        assertTrue(vm.closeActiveTabIfOpenedFromAnother())
+        idleUntil { vm.activeTabId.value == middleId }
+        assertEquals(middleId, vm.activeTabId.value)
+
+        assertTrue(vm.closeActiveTabIfOpenedFromAnother())
+        idleUntil { vm.activeTabId.value == outerId }
+        assertEquals(outerId, vm.activeTabId.value)
+        idleUntil { vm.normalTabs.value.none { it.id == innerId || it.id == middleId } }
+        assertFalse(vm.activeTabOpenedFromAnother.value)
+    }
 }
