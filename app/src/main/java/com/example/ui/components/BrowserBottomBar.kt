@@ -2,9 +2,11 @@ package com.example.ui.components
 
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
@@ -32,12 +34,14 @@ import com.example.ui.theme.FeatherDimensions
 import com.example.ui.theme.FeatherShapes
 import com.example.ui.theme.PrivateModePurple
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun BrowserBottomBar(
     canGoBack: Boolean,
     canGoForward: Boolean,
     tabCount: Int,
     onGoBack: () -> Unit,
+    onGoBackLongClick: (() -> Unit)? = null,
     onGoForward: () -> Unit,
     onGoHome: () -> Unit,
     onOpenTabs: () -> Unit,
@@ -99,16 +103,29 @@ fun BrowserBottomBar(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                // Back Button with tactile feedback
-                IconButton(
-                    onClick = {
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        onGoBack()
-                    },
-                    enabled = canGoBack,
+                // Back Button with tactile feedback (hold to pick a page from history)
+                Box(
                     modifier = Modifier
+                        .minimumInteractiveComponentSize()
                         .size(42.dp)
-                        .testTag("bottom_back_button")
+                        .clip(CircleShape)
+                        .combinedClickable(
+                            enabled = canGoBack,
+                            onClickLabel = "Go back",
+                            onLongClickLabel = if (onGoBackLongClick != null) "Show history" else null,
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onGoBack()
+                            },
+                            onLongClick = onGoBackLongClick?.let {
+                                {
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    it()
+                                }
+                            }
+                        )
+                        .testTag("bottom_back_button"),
+                    contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.ArrowBack,

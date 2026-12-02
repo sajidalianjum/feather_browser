@@ -52,6 +52,26 @@ import com.example.browser.HttpsMode
 private const val DESKTOP_USER_AGENT =
     "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36"
 
+/**
+ * Reads the WebView's own back/forward list so the browser can offer a
+ * Chrome/Firefox-style "hold Back to pick a page" list. [BackHistoryBuilder]
+ * filters out the home page and collapses repeated addresses; the resulting
+ * `stepsBack` values are passed straight to `goBackOrForward`.
+ */
+private fun WebView.readBackHistory(): List<com.example.browser.BackHistoryEntry> {
+    val list = try { copyBackForwardList() } catch (_: Throwable) { return emptyList() }
+    val size = list.size
+    if (size <= 0) return emptyList()
+    val urls = ArrayList<String?>(size)
+    val titles = ArrayList<String?>(size)
+    for (index in 0 until size) {
+        val item = try { list.getItemAtIndex(index) } catch (_: Throwable) { null }
+        urls.add(item?.url)
+        titles.add(item?.title)
+    }
+    return com.example.browser.BackHistoryBuilder.build(urls, titles, list.currentIndex)
+}
+
 private fun isMediaSite(url: String?): Boolean {
     if (url.isNullOrBlank()) return false
     val host = try { Uri.parse(url).host?.lowercase() ?: "" } catch (e: Exception) { "" }
@@ -652,6 +672,9 @@ fun WebViewContainer(
                 is WebViewAction.GoBack -> {
                     if (webView.canGoBack()) webView.goBack()
                 }
+                is WebViewAction.GoBackTo -> {
+                    if (action.stepsBack > 0) webView.goBackOrForward(-action.stepsBack)
+                }
                 is WebViewAction.GoForward -> {
                     if (webView.canGoForward()) webView.goForward()
                 }
@@ -786,7 +809,8 @@ fun WebViewContainer(
         viewModel.onNavigationStateChanged(
             tabId = tabId,
             canGoBack = webView.canGoBack(),
-            canGoForward = webView.canGoForward()
+            canGoForward = webView.canGoForward(),
+            backEntries = webView.readBackHistory()
         )
         webView.url?.takeIf { it.isNotBlank() }?.let { viewModel.onUrlChanged(tabId, it) }
         webView.title?.takeIf { it.isNotBlank() }?.let { viewModel.onTitleChanged(tabId, it) }
@@ -1134,7 +1158,8 @@ fun WebViewContainer(
                                 viewModel.onNavigationStateChanged(
                                     tabId = tabId,
                                     canGoBack = view?.canGoBack() ?: false,
-                                    canGoForward = view?.canGoForward() ?: false
+                                    canGoForward = view?.canGoForward() ?: false,
+                                    backEntries = view?.readBackHistory().orEmpty()
                                 )
                             }
 
@@ -1213,6 +1238,16 @@ fun WebViewContainer(
                                 url?.let {
                                     viewModel.onUrlChanged(tabId, it)
                                 }
+                                // Fires for every committed entry, including same-document
+                                // (pushState/popstate) navigations that never start a page
+                                // load. Without this, Back looked like it had no history and
+                                // fell through to the Home page on modern sites.
+                                viewModel.onNavigationStateChanged(
+                                    tabId = tabId,
+                                    canGoBack = view?.canGoBack() ?: false,
+                                    canGoForward = view?.canGoForward() ?: false,
+                                    backEntries = view?.readBackHistory().orEmpty()
+                                )
                             }
 
                             override fun onPageFinished(view: WebView?, url: String?) {
@@ -1227,7 +1262,8 @@ fun WebViewContainer(
                                 viewModel.onNavigationStateChanged(
                                     tabId = tabId,
                                     canGoBack = view?.canGoBack() ?: false,
-                                    canGoForward = view?.canGoForward() ?: false
+                                    canGoForward = view?.canGoForward() ?: false,
+                                    backEntries = view?.readBackHistory().orEmpty()
                                 )
 
                                 // A tab woken from hibernation reloads from its persisted URL.

@@ -217,6 +217,14 @@ fun BrowserScreen(
     }
     val canGoBackOrCloseOpenedTab = activeTabState?.canGoBack == true || activeTabOpenedFromAnother
 
+    // Holding Back lists the pages behind this one, so a long chain (for example
+    // 30 items opened from one list) can be skipped in a single tap.
+    val onBackHistoryPressed: () -> Unit = {
+        if (activeTabState?.canGoBack == true) {
+            viewModel.openSheet(ActiveSheet.BACK_HISTORY)
+        }
+    }
+
     LaunchedEffect(activeSheet) {
         if (activeSheet != ActiveSheet.NONE) {
             dismissAddressBar()
@@ -420,6 +428,7 @@ fun BrowserScreen(
                                 searchEngine = searchEngine,
                                 isEditingExternally = isAddressBarEditing,
                                 onGoBack = onBackPressed,
+                                onGoBackLongClick = onBackHistoryPressed,
                                 onGoForward = { viewModel.goForward() },
                                 onGoHome = { dismissAddressBar(); viewModel.goHome() },
                                 onOpenTabs = { dismissAddressBar(); viewModel.openSheet(ActiveSheet.TABS) },
@@ -454,6 +463,7 @@ fun BrowserScreen(
                             isPrivateMode = isPrivateMode,
                             currentProfile = currentProfile,
                             onGoBack = onBackPressed,
+                            onGoBackLongClick = onBackHistoryPressed,
                             onGoForward = { viewModel.goForward() },
                             onGoHome = { dismissAddressBar(); viewModel.goHome() },
                             onOpenTabs = { dismissAddressBar(); viewModel.openSheet(ActiveSheet.TABS) },
@@ -978,6 +988,19 @@ fun BrowserScreen(
             url = qrUrl,
             title = qrTitle,
             onDismiss = { qrCodePayload = null }
+        )
+    }
+
+    if (activeSheet == ActiveSheet.BACK_HISTORY) {
+        BackHistorySheet(
+            currentTitle = activeTabState?.title.orEmpty(),
+            currentUrl = activeTabState?.url.orEmpty(),
+            entries = activeTabState?.backEntries.orEmpty(),
+            onSelect = { entry ->
+                viewModel.goBackTo(entry.stepsBack)
+                viewModel.dismissSheet()
+            },
+            onDismiss = { viewModel.dismissSheet() }
         )
     }
 

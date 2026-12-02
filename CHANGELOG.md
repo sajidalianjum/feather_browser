@@ -41,6 +41,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - **Audible tab indicator**: the tab manager marks the tab that is currently playing media, so background audio can be traced at a glance.
 
 ### Fixed
+- **↩️ Back Now Follows the Page History (and Can Jump Several Pages at Once)**:
+  - Back used to fall through to the Home page on modern sites because the browser only refreshed its "can go back" state from full page reloads. Same-document navigations (`history.pushState` / SPA routes) never trigger those callbacks, so a tab that had clearly moved between pages still looked like it had no history. Back now tracks the WebView's own back/forward list on every committed entry, so it returns to the previous page of the site and only reaches Home when that history is genuinely exhausted.
+  - Holding the Back button now opens a Chrome/Firefox-style **Back history** list of the pages behind the current one. Consecutive duplicate entries (filters, wizard steps, infinite scroll pushing the same URL) are collapsed, and one tap jumps straight back over any number of pages — no more tapping Back 30 times after walking through a long list.
 - **↩️ Back Closes Links Opened in a New Window/Tab**:
   - Links that open in a new window (`target="_blank"`, `window.open`, "Open in new tab") now remember the page they came from. Pressing Android Back — or the in-app Back arrow — at the start of that tab's history closes it and returns to the original page instead of dumping the user on the new-tab dashboard. Nested popups unwind one tab per press, and a tab whose opener was already closed still closes and selects a neighbouring tab.
 - **⌨️ Web Pages Now Resize Above the Software Keyboard**:

@@ -131,6 +131,11 @@ class BrowserViewModel @JvmOverloads constructor(
     // and Forward until the page happens to emit another callback.
     private val navigationStates = java.util.concurrent.ConcurrentHashMap<String, Pair<Boolean, Boolean>>()
 
+    // Previous pages per tab, read from the WebView's own back/forward list. This
+    // includes same-document (pushState) entries, which never fire page callbacks,
+    // so Back follows the real site history instead of falling through to Home.
+    private val backHistoryStates = java.util.concurrent.ConcurrentHashMap<String, List<BackHistoryEntry>>()
+
     // A title can be reported several times for one navigation (especially on SPAs).
     // Guard history writes by tab + URL so History remains useful instead of filling
     // with duplicate entries.
@@ -1010,6 +1015,7 @@ class BrowserViewModel @JvmOverloads constructor(
             faviconUrl = tab.faviconUrl,
             canGoBack = navigation?.first ?: false,
             canGoForward = navigation?.second ?: false,
+            backEntries = backHistoryStates[tab.id].orEmpty(),
             blockedCount = ContentBlocker.getBlockCountForTab(tab.id),
             isSecure = tab.url.isBlank() || tab.url == "about:blank" || UrlUtils.isHttps(tab.url),
             isPrivate = tab.isPrivate,
@@ -1152,6 +1158,7 @@ class BrowserViewModel @JvmOverloads constructor(
             tabLastActiveAt.remove(tabId)
             tabScrollPositions.remove(tabId)
             navigationStates.remove(tabId)
+            backHistoryStates.remove(tabId)
             recordedHistoryUrls.remove(tabId)
             httpsFallbackUrls.remove(tabId)
             failedMainFrameUrls.remove(tabId)
@@ -1209,6 +1216,7 @@ class BrowserViewModel @JvmOverloads constructor(
             tabLastActiveAt.clear()
             tabScrollPositions.clear()
             navigationStates.clear()
+            backHistoryStates.clear()
             recordedHistoryUrls.clear()
             httpsFallbackUrls.clear()
             failedMainFrameUrls.clear()
@@ -1407,6 +1415,22 @@ class BrowserViewModel @JvmOverloads constructor(
         val tabId = _activeTabId.value
         if (tabId.isNotBlank()) {
             viewModelScope.launch { _webViewActionEvent.emit(WebViewAction.GoBack(targetTabId = tabId)) }
+        }
+    }
+
+    /**
+     * Jumps several entries back at once, chosen from the long-press Back list.
+     * This is how Chrome/Firefox let a user skip a long chain of pages (for
+     * example 30 items opened from one list) in a single tap.
+     */
+    fun goBackTo(stepsBack: Int) {
+        if (stepsBack <= 0) return
+        setBarsVisible(true)
+        val tabId = _activeTabId.value
+        if (tabId.isNotBlank()) {
+            viewModelScope.launch {
+                _webViewActionEvent.emit(WebViewAction.GoBackTo(stepsBack, targetTabId = tabId))
+            }
         }
     }
 
@@ -1667,15 +1691,28 @@ class BrowserViewModel @JvmOverloads constructor(
         }
     }
 
-    fun onNavigationStateChanged(tabId: String, canGoBack: Boolean, canGoForward: Boolean) {
+    fun onNavigationStateChanged(
+        tabId: String,
+        canGoBack: Boolean,
+        canGoForward: Boolean,
+        backEntries: List<BackHistoryEntry> = emptyList()
+    ) {
         navigationStates[tabId] = canGoBack to canGoForward
+        backHistoryStates[tabId] = backEntries
         if (tabId != _activeTabId.value) return
         val curState = _activeTabState.value ?: return
-        if (curState.canGoBack == canGoBack && curState.canGoForward == canGoForward) {
+        if (curState.canGoBack == canGoBack &&
+            curState.canGoForward == canGoForward &&
+            curState.backEntries == backEntries
+        ) {
             return
         }
         _activeTabState.update {
-            it?.copy(canGoBack = canGoBack, canGoForward = canGoForward)
+            it?.copy(
+                canGoBack = canGoBack,
+                canGoForward = canGoForward,
+                backEntries = backEntries
+            )
         }
     }
 
@@ -2249,6 +2286,7 @@ sealed class WebViewAction {
     data class HardReload(override val targetTabId: String? = null) : WebViewAction()
     data class StopLoading(override val targetTabId: String? = null) : WebViewAction()
     data class GoBack(override val targetTabId: String? = null) : WebViewAction()
+    data class GoBackTo(val stepsBack: Int, override val targetTabId: String? = null) : WebViewAction()
     data class GoForward(override val targetTabId: String? = null) : WebViewAction()
     data class SetDesktopMode(val enabled: Boolean, override val targetTabId: String? = null) : WebViewAction()
     data class FindAllAsync(val query: String, override val targetTabId: String? = null) : WebViewAction()

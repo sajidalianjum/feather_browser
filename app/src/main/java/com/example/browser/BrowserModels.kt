@@ -67,6 +67,7 @@ enum class ActiveSheet {
     PROFILES,
     BOOKMARKS,
     HISTORY,
+    BACK_HISTORY,
     DOWNLOADS,
     PRIVACY_SHIELD,
     SETTINGS,
@@ -185,6 +186,49 @@ object OmniboxMatcher {
     }
 }
 
+/**
+ * One page behind the current one in a tab's web history. [stepsBack] is how many
+ * history entries the WebView must move back to reach it, so a single tap in the
+ * back-history list can jump over any number of intermediate pages.
+ */
+data class BackHistoryEntry(
+    val url: String,
+    val title: String,
+    val stepsBack: Int
+)
+
+/**
+ * Turns a WebView back/forward list into the pages a Back-history menu should show.
+ *
+ * Consecutive entries with the same URL are collapsed (sites often push the same
+ * address for filters, wizard steps or infinite scroll) while [BackHistoryEntry.stepsBack]
+ * keeps counting every real entry, so selecting a row lands on the right page.
+ */
+object BackHistoryBuilder {
+    fun build(
+        urls: List<String?>,
+        titles: List<String?>,
+        currentIndex: Int
+    ): List<BackHistoryEntry> {
+        if (currentIndex <= 0) return emptyList()
+
+        val entries = ArrayList<BackHistoryEntry>(currentIndex)
+        var steps = 0
+        var previousKeptUrl: String? = null
+        for (index in currentIndex - 1 downTo 0) {
+            steps++
+            val url = urls.getOrNull(index) ?: continue
+            if (url.isBlank() || url == "about:blank") continue
+            if (url == previousKeptUrl) continue
+            previousKeptUrl = url
+            val title = titles.getOrNull(index)?.takeIf { it.isNotBlank() }
+                ?: UrlUtils.extractDomain(url)
+            entries.add(BackHistoryEntry(url = url, title = title, stepsBack = steps))
+        }
+        return entries
+    }
+}
+
 data class ActiveTabState(
     val id: String,
     val profileId: String,
@@ -200,7 +244,9 @@ data class ActiveTabState(
     val isPrivate: Boolean = false,
     val isDesktopMode: Boolean = false,
     val searchMatchCount: Int = 0,
-    val searchMatchCurrent: Int = 0
+    val searchMatchCurrent: Int = 0,
+    // Previous pages in this tab, nearest first. Powers the long-press Back list.
+    val backEntries: List<BackHistoryEntry> = emptyList()
 )
 
 data class OmniboxBangInfo(

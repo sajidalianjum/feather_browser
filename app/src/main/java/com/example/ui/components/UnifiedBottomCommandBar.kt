@@ -89,6 +89,7 @@ fun UnifiedBottomCommandBar(
     searchEngine: SearchEngine = SearchEngine.GOOGLE,
     isEditingExternally: Boolean? = null,
     onGoBack: () -> Unit,
+    onGoBackLongClick: (() -> Unit)? = null,
     onGoForward: () -> Unit,
     onGoHome: () -> Unit,
     onOpenTabs: () -> Unit,
@@ -838,16 +839,29 @@ fun UnifiedBottomCommandBar(
                         }
                     } else {
                         // Normal Browsing Mode: Back + Forward + Home + Address Pill + Tabs + Menu
-                        // Back Button
-                        IconButton(
-                            onClick = {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                onGoBack()
-                            },
-                            enabled = canGoBack,
+                        // Back Button (hold to pick a page from this tab's history)
+                        Box(
                             modifier = Modifier
+                                .minimumInteractiveComponentSize()
                                 .size(36.dp)
-                                .testTag("bottom_back_button")
+                                .clip(CircleShape)
+                                .combinedClickable(
+                                    enabled = canGoBack,
+                                    onClickLabel = "Go back",
+                                    onLongClickLabel = if (onGoBackLongClick != null) "Show history" else null,
+                                    onClick = {
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        onGoBack()
+                                    },
+                                    onLongClick = onGoBackLongClick?.let {
+                                        {
+                                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                            it()
+                                        }
+                                    }
+                                )
+                                .testTag("bottom_back_button"),
+                            contentAlignment = Alignment.Center
                         ) {
                             Icon(
                                 imageVector = Icons.AutoMirrored.Filled.ArrowBack,

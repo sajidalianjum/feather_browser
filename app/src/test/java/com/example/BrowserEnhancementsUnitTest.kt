@@ -3,6 +3,8 @@ package com.example
 import android.app.Application
 import androidx.test.core.app.ApplicationProvider
 import com.example.browser.BrowserViewModel
+import com.example.browser.BackHistoryBuilder
+import com.example.browser.BackHistoryEntry
 import com.example.browser.OmniboxBangs
 import com.example.browser.OmniboxMatchKind
 import com.example.browser.OmniboxMatcher
@@ -339,5 +341,92 @@ class BrowserEnhancementsUnitTest {
         assertEquals(outerId, vm.activeTabId.value)
         idleUntil { vm.normalTabs.value.none { it.id == innerId || it.id == middleId } }
         assertFalse(vm.activeTabOpenedFromAnother.value)
+    }
+
+    @Test
+    fun backHistoryBuilder_listsPreviousPagesNearestFirstAndSkipsHome() {
+        val urls = listOf(
+            "about:blank",                         // 0 — home entry, hidden
+            "https://news.example.com/list",       // 1
+            "https://news.example.com/item/1",     // 2
+            "https://news.example.com/list?page=2",// 3
+            "https://news.example.com/list?page=2",// 4 — duplicate pushState entry
+            "https://news.example.com/item/2"      // 5 — current page
+        )
+        val titles = listOf(null, "List", "Item 1", "List page 2", "List page 2", "Item 2")
+
+        val entries = BackHistoryBuilder.build(urls, titles, currentIndex = 5)
+
+        assertEquals(
+            listOf(
+                "https://news.example.com/list?page=2",
+                "https://news.example.com/item/1",
+                "https://news.example.com/list"
+            ),
+            entries.map { it.url }
+        )
+        // stepsBack counts every real entry so a single tap lands on the right page.
+        assertEquals(listOf(1, 3, 4), entries.map { it.stepsBack })
+        // Repeated addresses are collapsed into one row.
+        assertEquals(1, entries.count { it.url == "https://news.example.com/list?page=2" })
+        assertEquals("Item 1", entries[1].title)
+    }
+
+    @Test
+    fun backHistoryBuilder_fallsBackToDomainWhenTitleMissing() {
+        val entries = BackHistoryBuilder.build(
+            urls = listOf("https://a.example.com/page", "https://b.example.com/"),
+            titles = listOf(null, ""),
+            currentIndex = 1
+        )
+        assertEquals(listOf("https://a.example.com/page"), entries.map { it.url })
+        assertEquals("a.example.com", entries.single().title)
+    }
+
+    @Test
+    fun backHistoryBuilder_returnsEmptyAtStartOfHistory() {
+        assertTrue(BackHistoryBuilder.build(listOf("https://a.example.com"), listOf("A"), 0).isEmpty())
+        assertTrue(BackHistoryBuilder.build(emptyList(), emptyList(), 0).isEmpty())
+    }
+
+    @Test
+    fun navigationStateCarriesBackHistoryAcrossTabSwitches() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        resetTabs(app)
+        val vm = BrowserViewModel(app)
+        shadowOf(Looper.getMainLooper()).idle()
+
+        vm.navigateTo("https://history.example.com/second")
+        idleUntil { vm.activeTabState.value?.url == "https://history.example.com/second" }
+        val historyTabId = vm.activeTabId.value
+
+        val entries = listOf(
+            BackHistoryEntry(
+                url = "https://history.example.com/first",
+                title = "First",
+                stepsBack = 1
+            )
+        )
+        // WebView callbacks drive this in production (onPageFinished /
+        // doUpdateVisitedHistory); call it directly here.
+        vm.onNavigationStateChanged(
+            tabId = historyTabId,
+            canGoBack = true,
+            canGoForward = false,
+            backEntries = entries
+        )
+
+        assertTrue(vm.activeTabState.value?.canGoBack == true)
+        assertEquals(entries, vm.activeTabState.value?.backEntries)
+
+        // A tab keeps its history affordances while another tab is in front.
+        vm.createNewTab("https://other.example.com")
+        idleUntil { vm.activeTabId.value != historyTabId }
+        idleUntil { vm.normalTabs.value.size >= 2 }
+
+        vm.selectTab(historyTabId)
+        idleUntil { vm.activeTabId.value == historyTabId }
+        assertTrue(vm.activeTabState.value?.canGoBack == true)
+        assertEquals(entries, vm.activeTabState.value?.backEntries)
     }
 }
